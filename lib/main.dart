@@ -1,13 +1,19 @@
 
-import 'package:material_ui/material_ui.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:material_ui/material_ui.dart';
 import 'firebase_options.dart';
 import 'screens/splash_screen.dart';
 
-void main() async {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
+  );
+  // Initialize Firebase Authentication and restore any persisted user session.
+  await FirebaseAuth.instance.authStateChanges().first.timeout(
+    const Duration(seconds: 5),
+    onTimeout: () => FirebaseAuth.instance.currentUser,
   );
   runApp(const HisabMateApp());
 }
