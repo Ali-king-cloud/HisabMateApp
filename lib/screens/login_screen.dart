@@ -1,6 +1,6 @@
-
 import 'package:material_ui/material_ui.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+
 // import 'package:google_sign_in/google_sign_in.dart';
 import 'signup_screen.dart';
 import 'forgot_password_screen.dart';
@@ -46,9 +46,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
         Navigator.pushReplacement(
           context,
-          MaterialPageRoute(
-            builder: (context) => const HomeScreen(),
-          ),
+          MaterialPageRoute(builder: (context) => const HomeScreen()),
         );
       } on FirebaseAuthException catch (e) {
         if (!mounted) return;
@@ -74,7 +72,6 @@ class _LoginScreenState extends State<LoginScreen> {
         }
       }
     }
-    
   }
 
   Future<void> _loginWithGoogle() async {
@@ -89,9 +86,7 @@ class _LoginScreenState extends State<LoginScreen> {
       if (user != null) {
         Navigator.pushReplacement(
           context,
-          MaterialPageRoute(
-            builder: (context) => const HomeScreen(),
-          ),
+          MaterialPageRoute(builder: (context) => const HomeScreen()),
         );
       }
     } finally {
@@ -158,10 +153,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     const Text(
                       "Welcome to HisabMate app. Start your first expense and debt account.",
                       textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: Color(0xFF64748B),
-                      ),
+                      style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
                     ),
 
                     const SizedBox(height: 24),
@@ -185,9 +177,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       keyboardType: TextInputType.emailAddress,
                       decoration: InputDecoration(
                         hintText: "Ahmad@HisabMate.com",
-                        hintStyle: const TextStyle(
-                          color: Color(0xFF94A3B8),
-                        ),
+                        hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
                         prefixIcon: const Icon(
                           Icons.email_outlined,
                           color: Color(0xFF64748B),
@@ -216,9 +206,8 @@ class _LoginScreenState extends State<LoginScreen> {
                           return 'Please enter your email';
                         }
 
-                        if (!RegExp(
-                          r'^[^@]+@[^@]+\.[^@]+$',
-                        ).hasMatch(value.trim())) {
+                        if (!RegExp(r'^[^@]+@[^@]+\.[^@]+$')
+                            .hasMatch(value.trim())) {
                           return 'Please enter a valid email';
                         }
 
@@ -247,9 +236,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       obscureText: _obscurePassword,
                       decoration: InputDecoration(
                         hintText: "Enter your password",
-                        hintStyle: const TextStyle(
-                          color: Color(0xFF94A3B8),
-                        ),
+                        hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
                         prefixIcon: const Icon(
                           Icons.lock_outline,
                           color: Color(0xFF64748B),
@@ -309,7 +296,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             context,
                             MaterialPageRoute(
                               builder: (context) =>
-                              const ForgotPasswordScreen(),
+                                  const ForgotPasswordScreen(),
                             ),
                           );
                         },
@@ -360,7 +347,6 @@ class _LoginScreenState extends State<LoginScreen> {
 
                     const SizedBox(height: 16),
 
-
                     ElevatedButton(
                       onPressed: _isLoading ? null : _loginWithGoogle,
                       child: const Row(
@@ -375,7 +361,6 @@ class _LoginScreenState extends State<LoginScreen> {
 
                     const SizedBox(height: 16),
 
-                    
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
@@ -391,8 +376,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             Navigator.push(
                               context,
                               MaterialPageRoute(
-                                builder: (context) =>
-                                const SignUpScreen(),
+                                builder: (context) => const SignUpScreen(),
                               ),
                             );
                           },
