@@ -13,7 +13,12 @@
           "package_name": "com.example.hisabmateapp"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "23671186104-ggg6kn11s6kgehm1klkfi739p3iu8c5h.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyAm4Ke2sksiCFyILmgNkLnBrkCDPJiOi2o"
@@ -21,7 +26,19 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "23671186104-ggg6kn11s6kgehm1klkfi739p3iu8c5h.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "23671186104-k331b9jc648lsir4t0e9g6qdcndepq2d.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.hisabmateapp"
+              }
+            }
+          ]
         }
       }
     }
