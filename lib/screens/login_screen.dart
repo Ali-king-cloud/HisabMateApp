@@ -5,6 +5,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'signup_screen.dart';
 import 'forgot_password_screen.dart';
 import 'home_screen.dart';
+import 'google_signin.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -332,6 +333,14 @@ class _LoginScreenState extends State<LoginScreen> {
 
                     const SizedBox(height: 16),
 
+
+                    ElevatedButton(onPressed: 
+                    _isLoading ? null : signInWithGoogle, 
+                    child: Row ( children: [ Icon(Icons.login),  Text("Sign in with Google")])),
+
+                    const SizedBox(height: 16),
+
+                    
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
