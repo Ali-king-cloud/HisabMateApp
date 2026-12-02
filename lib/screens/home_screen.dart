@@ -79,17 +79,17 @@ class HomeScreen extends StatelessWidget {
             return Column(
               children: [
                 // Header
-                const Padding(
-                  padding: EdgeInsets.all(16),
+                Padding(
+                  padding: const EdgeInsets.all(16),
                   child: Row(
                     children: [
-                      Icon(
+                      const Icon(
                         Icons.account_balance_wallet,
                         color: green,
                         size: 30,
                       ),
-                      SizedBox(width: 6),
-                      Text(
+                      const SizedBox(width: 6),
+                      const Text(
                         'HisabMate',
                         style: TextStyle(
                           fontSize: 21,
@@ -97,10 +97,21 @@ class HomeScreen extends StatelessWidget {
                           color: green,
                         ),
                       ),
-                      Spacer(),
-                      Icon(Icons.receipt_long),
-                      SizedBox(width: 18),
-                      Icon(Icons.notifications_none),
+                      const Spacer(),
+                      IconButton(
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) =>
+                                  const SharedExpensesScreen(),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.receipt_long),
+                        tooltip: 'Shared Expenses',
+                      ),
+                      const Icon(Icons.notifications_none),
                     ],
                   ),
                 ),
@@ -137,29 +148,114 @@ class HomeScreen extends StatelessWidget {
                   child: Row(
                     children: [
                       Expanded(
-                        child: summaryCard(
-                          'To Receive',
-                          _formatAmount(toReceive, currency: currency),
-                          'Receivable',
-                          green,
-                          Icons.arrow_upward,
+                        child: GestureDetector(
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) => const DebtTrackingScreen(
+                                  initialFilter: 'lent',
+                                ),
+                              ),
+                            );
+                          },
+                          child: summaryCard(
+                            'To Receive',
+                            _formatAmount(toReceive, currency: currency),
+                            'Receivable',
+                            green,
+                            Icons.arrow_upward,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: summaryCard(
-                          'To Pay',
-                          _formatAmount(toPay, currency: currency),
-                          'Payable',
-                          red,
-                          Icons.arrow_downward,
+                        child: GestureDetector(
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) => const DebtTrackingScreen(
+                                  initialFilter: 'borrowed',
+                                ),
+                              ),
+                            );
+                          },
+                          child: summaryCard(
+                            'To Pay',
+                            _formatAmount(toPay, currency: currency),
+                            'Payable',
+                            red,
+                            Icons.arrow_downward,
+                          ),
                         ),
                       ),
                     ],
                   ),
                 ),
 
-                const SizedBox(height: 22),
+                const SizedBox(height: 16),
+
+                // Quick Actions
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _quickActionTile(
+                          icon: Icons.groups_outlined,
+                          label: 'Shared Bills',
+                          color: green,
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) =>
+                                    const SharedExpensesScreen(),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _quickActionTile(
+                          icon: Icons.payments_outlined,
+                          label: 'Debt Tracker',
+                          color: const Color(0xFF4846B9),
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) =>
+                                    const DebtTrackingScreen(),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _quickActionTile(
+                          icon: Icons.inventory_2_outlined,
+                          label: 'Borrowed Items',
+                          color: const Color(0xFFF39A22),
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) =>
+                                    const BorrowedItemsScreen(),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 16),
 
                 // Recent Activity
                 Padding(
@@ -321,6 +417,51 @@ class HomeScreen extends StatelessWidget {
               'Tap + to add your first shared expense.',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static Widget _quickActionTile({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.04),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Column(
+          children: [
+            CircleAvatar(
+              radius: 17,
+              backgroundColor: color.withValues(alpha: 0.12),
+              child: Icon(icon, color: color, size: 18),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ],
         ),

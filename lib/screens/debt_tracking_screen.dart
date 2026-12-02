@@ -724,7 +724,7 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                         return ListView.separated(
                           controller: scrollController,
                           itemCount: docs.length,
-                          separatorBuilder: (_, __) =>
+                          separatorBuilder: (_, _) =>
                               const Divider(height: 16),
                           itemBuilder: (context, index) {
                             final rep = docs[index].data();
