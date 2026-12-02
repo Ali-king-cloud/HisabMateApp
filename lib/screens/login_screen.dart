@@ -6,6 +6,7 @@ import 'signup_screen.dart';
 import 'forgot_password_screen.dart';
 import 'home_screen.dart';
 import 'google_signin.dart';
+import '../database.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -41,6 +42,19 @@ class _LoginScreenState extends State<LoginScreen> {
           email: _emailController.text.trim(),
           password: _passwordController.text.trim(),
         );
+
+        final user = FirebaseAuth.instance.currentUser;
+        if (user != null) {
+          await Database().saveUserProfile(<String, dynamic>{
+            'uid': user.uid,
+            'displayName': user.displayName ?? '',
+            'email': user.email ?? _emailController.text.trim(),
+            'photoUrl': user.photoURL,
+            'authProviders': user.providerData
+                .map((provider) => provider.providerId)
+                .toList(),
+          });
+        }
 
         if (!mounted) return;
 
@@ -84,6 +98,16 @@ class _LoginScreenState extends State<LoginScreen> {
       if (!mounted) return;
 
       if (user != null) {
+        await Database().saveUserProfile(<String, dynamic>{
+          'uid': user.uid,
+          'displayName': user.displayName ?? '',
+          'email': user.email,
+          'photoUrl': user.photoURL,
+          'authProviders': user.providerData
+              .map((provider) => provider.providerId)
+              .toList(),
+        });
+        if (!mounted) return;
         Navigator.pushReplacement(
           context,
           MaterialPageRoute(builder: (context) => const HomeScreen()),

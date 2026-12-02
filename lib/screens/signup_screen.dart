@@ -1,7 +1,9 @@
-
 import 'package:material_ui/material_ui.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import 'home_screen.dart';
+import '../database.dart';
 
 class SignUpScreen extends StatefulWidget {
   const SignUpScreen({super.key});
@@ -11,17 +13,13 @@ class SignUpScreen extends StatefulWidget {
 }
 
 class _SignUpScreenState extends State<SignUpScreen> {
-
   final _formKey = GlobalKey<FormState>();
 
-  final TextEditingController _nameController =
-  TextEditingController();
+  final TextEditingController _nameController = TextEditingController();
 
-  final TextEditingController _emailController =
-  TextEditingController();
+  final TextEditingController _emailController = TextEditingController();
 
-  final TextEditingController _passwordController =
-  TextEditingController();
+  final TextEditingController _passwordController = TextEditingController();
 
   bool _obscurePassword = true;
   bool _isLoading = false;
@@ -44,13 +42,40 @@ class _SignUpScreenState extends State<SignUpScreen> {
       try {
         UserCredential userCredential = await FirebaseAuth.instance
             .createUserWithEmailAndPassword(
-          email: _emailController.text.trim(),
-          password: _passwordController.text.trim(),
-        );
+              email: _emailController.text.trim(),
+              password: _passwordController.text.trim(),
+            );
 
         if (_nameController.text.trim().isNotEmpty) {
-          await userCredential.user
-              ?.updateDisplayName(_nameController.text.trim());
+          await userCredential.user?.updateDisplayName(
+            _nameController.text.trim(),
+          );
+        }
+
+        final user = userCredential.user;
+        if (user != null) {
+          await Database().saveUserProfile(<String, dynamic>{
+            'uid': user.uid,
+            'displayName': _nameController.text.trim(),
+            'email': user.email ?? _emailController.text.trim(),
+            'photoUrl': user.photoURL,
+            'phoneNumber': user.phoneNumber,
+            'authProviders': <String>['password'],
+            'defaultCurrency': 'PKR',
+            'summary': <String, dynamic>{
+              'toReceive': 0,
+              'toPay': 0,
+              'netBalance': 0,
+              'activeBorrowedItemsCount': 0,
+            },
+            'notificationPrefs': <String, dynamic>{
+              'debtReminders': true,
+              'itemReturnReminders': true,
+              'expenseAlerts': true,
+            },
+            'fcmTokens': <String>[],
+            'createdAt': FieldValue.serverTimestamp(),
+          });
         }
 
         if (!mounted) return;
@@ -64,9 +89,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
 
         Navigator.pushReplacement(
           context,
-          MaterialPageRoute(
-            builder: (context) => const HomeScreen(),
-          ),
+          MaterialPageRoute(builder: (context) => const HomeScreen()),
         );
       } on FirebaseAuthException catch (e) {
         if (!mounted) return;
@@ -96,7 +119,6 @@ class _SignUpScreenState extends State<SignUpScreen> {
 
   @override
   Widget build(BuildContext context) {
-
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
 
@@ -114,7 +136,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
 
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withOpacity(0.04),
+                    color: Colors.black.withValues(alpha: 0.04),
                     blurRadius: 16,
                     offset: const Offset(0, 8),
                   ),
@@ -127,7 +149,6 @@ class _SignUpScreenState extends State<SignUpScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-
                     // Heading
                     const Text(
                       "Create Your Account",
@@ -161,9 +182,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
 
                       decoration: InputDecoration(
                         hintText: "Full Name",
-                        hintStyle: const TextStyle(
-                          color: Color(0xFF94A3B8),
-                        ),
+                        hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
 
                         prefixIcon: const Icon(
                           Icons.person_outline,
@@ -173,8 +192,9 @@ class _SignUpScreenState extends State<SignUpScreen> {
                         filled: true,
                         fillColor: Colors.white,
 
-                        contentPadding:
-                        const EdgeInsets.symmetric(vertical: 16),
+                        contentPadding: const EdgeInsets.symmetric(
+                          vertical: 16,
+                        ),
 
                         enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
@@ -226,9 +246,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
 
                       decoration: InputDecoration(
                         hintText: "Email Address",
-                        hintStyle: const TextStyle(
-                          color: Color(0xFF94A3B8),
-                        ),
+                        hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
 
                         prefixIcon: const Icon(
                           Icons.email_outlined,
@@ -238,8 +256,9 @@ class _SignUpScreenState extends State<SignUpScreen> {
                         filled: true,
                         fillColor: Colors.white,
 
-                        contentPadding:
-                        const EdgeInsets.symmetric(vertical: 16),
+                        contentPadding: const EdgeInsets.symmetric(
+                          vertical: 16,
+                        ),
 
                         enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
@@ -262,9 +281,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
                           return 'Please enter your email';
                         }
 
-                        if (!RegExp(
-                          r'^[^@]+@[^@]+\.[^@]+$',
-                        ).hasMatch(value.trim())) {
+                        if (!RegExp(r'^[^@]+@[^@]+\.[^@]+$')
+                            .hasMatch(value.trim())) {
                           return 'Please enter a valid email';
                         }
 
@@ -297,9 +315,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
 
                       decoration: InputDecoration(
                         hintText: "Password",
-                        hintStyle: const TextStyle(
-                          color: Color(0xFF94A3B8),
-                        ),
+                        hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
 
                         prefixIcon: const Icon(
                           Icons.lock_outline,
@@ -325,8 +341,9 @@ class _SignUpScreenState extends State<SignUpScreen> {
                         filled: true,
                         fillColor: Colors.white,
 
-                        contentPadding:
-                        const EdgeInsets.symmetric(vertical: 16),
+                        contentPadding: const EdgeInsets.symmetric(
+                          vertical: 16,
+                        ),
 
                         enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
@@ -365,10 +382,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
 
                       textAlign: TextAlign.center,
 
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Color(0xFF64748B),
-                      ),
+                      style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                     ),
 
                     const SizedBox(height: 20),
@@ -418,7 +432,6 @@ class _SignUpScreenState extends State<SignUpScreen> {
                       mainAxisAlignment: MainAxisAlignment.center,
 
                       children: [
-
                         const Text(
                           "Already have an account? ",
 
@@ -443,10 +456,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
                             ),
                           ),
                         ),
-
                       ],
                     ),
-
                   ],
                 ),
               ),

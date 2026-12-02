@@ -187,6 +187,7 @@ class Database {
       if (!debtSnapshot.exists) {
         throw StateError('Debt $debtId no longer exists.');
       }
+      final profileSnapshot = await transaction.get(profileRef);
 
       final debt = debtSnapshot.data()!;
       final totalAmount = (debt['totalAmount'] as num).toDouble();
@@ -221,13 +222,28 @@ class Database {
       // The profile cache is updated along with the debt. The exact
       // dashboard key depends on whether money is being received or paid.
       final summaryKey = debt['direction'] == 'lent' ? 'toReceive' : 'toPay';
-      transaction.set(profileRef, <String, dynamic>{
-        'summary': <String, dynamic>{
-          summaryKey: FieldValue.increment(-amount.toDouble()),
+      if (profileSnapshot.exists) {
+        // A dot in a field name updates one key inside the summary map.
+        // This prevents netBalance and the other dashboard totals from being
+        // overwritten by a smaller, partial summary map.
+        transaction.update(profileRef, <String, dynamic>{
+          'summary.$summaryKey': FieldValue.increment(-amount.toDouble()),
           'updatedAt': now,
-        },
-        'updatedAt': now,
-      }, SetOptions(merge: true));
+        });
+      } else {
+        // Legacy accounts can still record repayments before their profile
+        // exists. Create the complete summary shape instead of failing.
+        transaction.set(profileRef, <String, dynamic>{
+          'uid': requiredUid,
+          'summary': <String, dynamic>{
+            'toReceive': summaryKey == 'toReceive' ? -amount.toDouble() : 0,
+            'toPay': summaryKey == 'toPay' ? -amount.toDouble() : 0,
+            'netBalance': 0,
+            'activeBorrowedItemsCount': 0,
+          },
+          'updatedAt': now,
+        }, SetOptions(merge: true));
+      }
     });
   }
 

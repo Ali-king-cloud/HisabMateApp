@@ -1,1 +1,29 @@
-{"flutter":{"platforms":{"android":{"default":{"projectId":"hisaabmateapp","appId":"1:23671186104:android:9d7821898d0622cc0d8a4d","fileOutput":"android/app/google-services.json"}},"dart":{"lib/firebase_options.dart":{"projectId":"hisaabmateapp","configurations":{"android":"1:23671186104:android:9d7821898d0622cc0d8a4d","ios":"1:23671186104:ios:59b2ec05060fc8710d8a4d","macos":"1:23671186104:ios:59b2ec05060fc8710d8a4d","web":"1:23671186104:web:1ec3c5600f0125e60d8a4d","windows":"1:23671186104:web:e4ade5939d6e61030d8a4d"}}}}}}
+{
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "hisaabmateapp",
+          "appId": "1:23671186104:android:9d7821898d0622cc0d8a4d",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "hisaabmateapp",
+          "configurations": {
+            "android": "1:23671186104:android:9d7821898d0622cc0d8a4d",
+            "ios": "1:23671186104:ios:59b2ec05060fc8710d8a4d",
+            "macos": "1:23671186104:ios:59b2ec05060fc8710d8a4d",
+            "web": "1:23671186104:web:1ec3c5600f0125e60d8a4d",
+            "windows": "1:23671186104:web:e4ade5939d6e61030d8a4d"
+          }
+        }
+      }
+    }
+  },
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  }
+}
