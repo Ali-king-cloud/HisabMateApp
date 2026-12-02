@@ -200,7 +200,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       controller: _emailController,
                       keyboardType: TextInputType.emailAddress,
                       decoration: InputDecoration(
-                        hintText: "Ahmad@HisabMate.com",
+                        hintText: "Enter your email",
                         hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
                         prefixIcon: const Icon(
                           Icons.email_outlined,

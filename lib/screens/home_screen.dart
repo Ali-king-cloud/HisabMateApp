@@ -1,5 +1,11 @@
 
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../database.dart';
+import 'borrowed_items_screen.dart';
+import 'debt_tracking_screen.dart';
 import 'shared_expenses_screen.dart';
 
 class HomeScreen extends StatelessWidget {
@@ -8,150 +14,246 @@ class HomeScreen extends StatelessWidget {
   static const green = Color(0xFF079F78);
   static const red = Color(0xFFE94349);
 
+  String _resolveGreetingName(User? user, Map<String, dynamic>? profile) {
+    final profileName = profile?['displayName']?.toString().trim() ?? '';
+    if (profileName.isNotEmpty) {
+      return profileName;
+    }
+    final authName = user?.displayName?.trim() ?? '';
+    if (authName.isNotEmpty) {
+      return authName;
+    }
+    final email = user?.email?.trim() ?? '';
+    if (email.contains('@')) {
+      return email.split('@').first;
+    }
+    return 'there';
+  }
+
+  String _formatAmount(num? value, {String currency = 'PKR'}) {
+    final amount = (value ?? 0).toDouble();
+    final isWhole = amount == amount.truncateToDouble();
+    final fixed = isWhole ? amount.toInt().toString() : amount.toStringAsFixed(2);
+    final parts = fixed.split('.');
+    final intPart = parts[0].replaceAllMapped(
+      RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
+      (match) => '${match[1]},',
+    );
+    final formatted = parts.length > 1 ? '$intPart.${parts[1]}' : intPart;
+    return '$currency $formatted';
+  }
+
+  Color _statusColor(String status) {
+    switch (status.toLowerCase()) {
+      case 'paid':
+      case 'settled':
+      case 'returned':
+        return green;
+      case 'overdue':
+        return red;
+      case 'partial':
+      case 'active':
+        return const Color(0xFF4846B9);
+      default:
+        return const Color(0xFFF39A22);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final user = FirebaseAuth.instance.currentUser;
+    final database = Database();
+
     return Scaffold(
       body: SafeArea(
-        child: Column(
-          children: [
+        child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+          stream: user != null ? database.watchUserProfile(user.uid) : null,
+          builder: (context, profileSnapshot) {
+            final profile = profileSnapshot.data?.data();
+            final summary = profile?['summary'] as Map<String, dynamic>?;
+            final currency = profile?['defaultCurrency']?.toString() ?? 'PKR';
+            final toReceive = (summary?['toReceive'] as num?) ?? 0;
+            final toPay = (summary?['toPay'] as num?) ?? 0;
+            final greetingName = _resolveGreetingName(user, profile);
 
-            // Header
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                children: [
-                  const Icon(Icons.account_balance_wallet,
-                      color: green, size: 30),
-                  const SizedBox(width: 6),
-                  const Text(
-                    'HisabMate',
-                    style: TextStyle(
-                      fontSize: 21,
-                      fontWeight: FontWeight.bold,
-                      color: green,
-                    ),
-                  ),
-                  const Spacer(),
-                  const Icon(Icons.receipt_long),
-                  const SizedBox(width: 18),
-                  const Icon(Icons.notifications_none),
-                ],
-              ),
-            ),
-
-            // Greeting
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 16),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Hello, Ahmad',
-                      style: TextStyle(
-                        fontSize: 23,
-                        fontWeight: FontWeight.bold,
+            return Column(
+              children: [
+                // Header
+                const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.account_balance_wallet,
+                        color: green,
+                        size: 30,
                       ),
-                    ),
-                    Text('Hello from HisabMate',
-                        style: TextStyle(color: Colors.black54)),
-                  ],
-                ),
-              ),
-            ),
-
-            const SizedBox(height: 18),
-
-            // Summary Cards
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: summaryCard(
-                      'To Receive',
-                      'PKR 25,000',
-                      'Green',
-                      green,
-                      Icons.arrow_upward,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: summaryCard(
-                      'To Pay',
-                      'PKR 18,500',
-                      'Red',
-                      red,
-                      Icons.arrow_downward,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 22),
-
-            // Recent Activity
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Recent Activity',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) =>
-                          const SharedExpensesScreen(),
+                      SizedBox(width: 6),
+                      Text(
+                        'HisabMate',
+                        style: TextStyle(
+                          fontSize: 21,
+                          fontWeight: FontWeight.bold,
+                          color: green,
                         ),
-                      );
-                    },
-                    child: const Text('View All'),
+                      ),
+                      Spacer(),
+                      Icon(Icons.receipt_long),
+                      SizedBox(width: 18),
+                      Icon(Icons.notifications_none),
+                    ],
                   ),
-                ],
-              ),
-            ),
+                ),
 
-            // Activity List
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                children: [
-                  activityCard(
-                    'Okasha',
-                    'Shopping, Rent',
-                    'PKR 25,000',
-                    'Paid',
-                    green,
+                // Greeting
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Hello, $greetingName',
+                          style: const TextStyle(
+                            fontSize: 23,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const Text(
+                          'Track your shared expenses & debts',
+                          style: TextStyle(color: Colors.black54),
+                        ),
+                      ],
+                    ),
                   ),
-                  activityCard(
-                    'Ali Ibrahim',
-                    'Shopping, Borrow',
-                    'PKR 9,500',
-                    'Status',
-                    const Color(0xFF4846B9),
+                ),
+
+                const SizedBox(height: 18),
+
+                // Summary Cards
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: summaryCard(
+                          'To Receive',
+                          _formatAmount(toReceive, currency: currency),
+                          'Receivable',
+                          green,
+                          Icons.arrow_upward,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: summaryCard(
+                          'To Pay',
+                          _formatAmount(toPay, currency: currency),
+                          'Payable',
+                          red,
+                          Icons.arrow_downward,
+                        ),
+                      ),
+                    ],
                   ),
-                  activityCard(
-                    'Talha',
-                    'Shared Expense',
-                    'PKR 2,500',
-                    'Pending',
-                    const Color(0xFFF39A22),
+                ),
+
+                const SizedBox(height: 22),
+
+                // Recent Activity
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Recent Activity',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) =>
+                                  const SharedExpensesScreen(),
+                            ),
+                          );
+                        },
+                        child: const Text('View All'),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            ),
-          ],
+                ),
+
+                // Activity List
+                Expanded(
+                  child: user == null
+                      ? _emptyActivityState()
+                      : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                          stream: database.watchActivities(),
+                          builder: (context, activitySnapshot) {
+                            if (activitySnapshot.connectionState ==
+                                ConnectionState.waiting) {
+                              return const Center(
+                                child: CircularProgressIndicator(color: green),
+                              );
+                            }
+
+                            if (activitySnapshot.hasError) {
+                              return const Center(
+                                child: Text(
+                                  'Unable to load recent activity.',
+                                  style: TextStyle(color: Colors.black54),
+                                ),
+                              );
+                            }
+
+                            final docs = activitySnapshot.data?.docs ?? [];
+                            if (docs.isEmpty) {
+                              return _emptyActivityState();
+                            }
+
+                            return ListView.builder(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                              ),
+                              itemCount: docs.length,
+                              itemBuilder: (context, index) {
+                                final data = docs[index].data();
+                                final title = data['title']?.toString() ?? '';
+                                final subtitle =
+                                    data['subtitle']?.toString() ?? '';
+                                final amount = data['amount'] as num?;
+                                final itemCurrency =
+                                    data['currency']?.toString() ?? currency;
+                                final status =
+                                    data['status']?.toString() ?? 'Pending';
+
+                                return activityCard(
+                                  title,
+                                  subtitle,
+                                  amount != null
+                                      ? _formatAmount(
+                                          amount,
+                                          currency: itemCurrency,
+                                        )
+                                      : 'Item',
+                                  status,
+                                  _statusColor(status),
+                                );
+                              },
+                            );
+                          },
+                        ),
+                ),
+              ],
+            );
+          },
         ),
       ),
 
@@ -163,15 +265,13 @@ class HomeScreen extends StatelessWidget {
           Navigator.push(
             context,
             MaterialPageRoute(
-              builder: (context) =>
-              const SharedExpensesScreen(),
+              builder: (context) => const SharedExpensesScreen(),
             ),
           );
         },
         child: const Icon(Icons.add, size: 30),
       ),
-      floatingActionButtonLocation:
-      FloatingActionButtonLocation.centerDocked,
+      floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
 
       // Bottom Navigation
       bottomNavigationBar: BottomAppBar(
@@ -195,14 +295,47 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
+  static Widget _emptyActivityState() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              Icons.receipt_long_outlined,
+              size: 52,
+              color: Colors.grey.shade400,
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              'No recent activity yet',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: Colors.black54,
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Tap + to add your first shared expense.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   // Summary Card
   static Widget summaryCard(
-      String title,
-      String amount,
-      String label,
-      Color color,
-      IconData icon,
-      ) {
+    String title,
+    String amount,
+    String label,
+    Color color,
+    IconData icon,
+  ) {
     return Container(
       height: 125,
       padding: const EdgeInsets.all(12),
@@ -211,7 +344,7 @@ class HomeScreen extends StatelessWidget {
         borderRadius: BorderRadius.circular(13),
         boxShadow: [
           BoxShadow(
-            color: color.withOpacity(0.25),
+            color: color.withValues(alpha: 0.25),
             blurRadius: 8,
             offset: const Offset(0, 4),
           ),
@@ -223,25 +356,30 @@ class HomeScreen extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(label,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w600,
-                  )),
+              Text(
+                label,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
               Icon(icon, color: Colors.white, size: 18),
             ],
           ),
           const Spacer(),
-          Text(title,
-              style: const TextStyle(
-                  color: Colors.white, fontSize: 12)),
+          Text(
+            title,
+            style: const TextStyle(color: Colors.white, fontSize: 12),
+          ),
           const SizedBox(height: 4),
-          Text(amount,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-              )),
+          Text(
+            amount,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
         ],
       ),
     );
@@ -258,12 +396,12 @@ class HomeScreen extends StatelessWidget {
 
 // Activity Card
 Widget activityCard(
-    String name,
-    String subtitle,
-    String amount,
-    String status,
-    Color color,
-    ) {
+  String name,
+  String subtitle,
+  String amount,
+  String status,
+  Color color,
+) {
   return Container(
     margin: const EdgeInsets.only(bottom: 10),
     padding: const EdgeInsets.all(12),
@@ -272,7 +410,7 @@ Widget activityCard(
       borderRadius: BorderRadius.circular(13),
       boxShadow: [
         BoxShadow(
-          color: Colors.black.withOpacity(0.06),
+          color: Colors.black.withValues(alpha: 0.06),
           blurRadius: 8,
           offset: const Offset(0, 3),
         ),
@@ -289,32 +427,35 @@ Widget activityCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(name,
-                  style: const TextStyle(
-                      fontWeight: FontWeight.w600)),
-              Text(subtitle,
-                  style: const TextStyle(
-                      fontSize: 11, color: Colors.black54)),
+              Text(
+                name,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              Text(
+                subtitle,
+                style: const TextStyle(fontSize: 11, color: Colors.black54),
+              ),
             ],
           ),
         ),
         Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            Text(amount,
-                style: const TextStyle(
-                    fontWeight: FontWeight.bold, fontSize: 12)),
+            Text(
+              amount,
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+            ),
             const SizedBox(height: 5),
             Container(
-              padding: const EdgeInsets.symmetric(
-                  horizontal: 10, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
                 color: color,
                 borderRadius: BorderRadius.circular(15),
               ),
-              child: Text(status,
-                  style: const TextStyle(
-                      color: Colors.white, fontSize: 10)),
+              child: Text(
+                status,
+                style: const TextStyle(color: Colors.white, fontSize: 10),
+              ),
             ),
           ],
         ),

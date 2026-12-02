@@ -117,28 +117,115 @@ class Database {
   // DEBTS AND REPAYMENTS
   // ---------------------------------------------------------------------------
 
-  /// Adds a debt and automatically calculates its starting remaining amount.
+  void _applySummaryDelta(
+    Transaction transaction,
+    DocumentSnapshot<Map<String, dynamic>> profileSnapshot,
+    DocumentReference<Map<String, dynamic>> profileRef, {
+    required double toReceiveDelta,
+    required double toPayDelta,
+    required double netBalanceDelta,
+    int borrowedItemsDelta = 0,
+  }) {
+    final now = FieldValue.serverTimestamp();
+    if (profileSnapshot.exists) {
+      final updates = <String, dynamic>{'updatedAt': now};
+      if (toReceiveDelta != 0) {
+        updates['summary.toReceive'] = FieldValue.increment(toReceiveDelta);
+      }
+      if (toPayDelta != 0) {
+        updates['summary.toPay'] = FieldValue.increment(toPayDelta);
+      }
+      if (netBalanceDelta != 0) {
+        updates['summary.netBalance'] = FieldValue.increment(netBalanceDelta);
+      }
+      if (borrowedItemsDelta != 0) {
+        updates['summary.activeBorrowedItemsCount'] =
+            FieldValue.increment(borrowedItemsDelta);
+      }
+      transaction.update(profileRef, updates);
+    } else {
+      transaction.set(profileRef, <String, dynamic>{
+        'uid': requiredUid,
+        'defaultCurrency': 'PKR',
+        'summary': <String, dynamic>{
+          'toReceive': toReceiveDelta,
+          'toPay': toPayDelta,
+          'netBalance': netBalanceDelta,
+          'activeBorrowedItemsCount':
+              borrowedItemsDelta > 0 ? borrowedItemsDelta : 0,
+        },
+        'createdAt': now,
+        'updatedAt': now,
+      }, SetOptions(merge: true));
+    }
+  }
+
+  /// Adds a debt, calculates its remaining amount, updates the dashboard
+  /// summary totals, and logs an entry in the activity feed atomically.
   Future<String> addDebt(Map<String, dynamic> debt) async {
     final totalAmount = (debt['totalAmount'] as num).toDouble();
     final paidAmount = (debt['paidAmount'] as num?)?.toDouble() ?? 0.0;
+    if (totalAmount <= 0) {
+      throw ArgumentError('totalAmount must be greater than zero.');
+    }
     if (paidAmount < 0 || paidAmount > totalAmount) {
       throw ArgumentError('paidAmount must be between zero and totalAmount.');
     }
 
-    final now = FieldValue.serverTimestamp();
+    final remainingAmount = totalAmount - paidAmount;
+    final direction = debt['direction']?.toString() ?? 'lent';
+    final isLent = direction == 'lent';
+    final status = paidAmount == 0
+        ? (debt['status'] ?? 'pending')
+        : (paidAmount == totalAmount ? 'paid' : 'partial');
+
     final ref = _privateCollection('debts').doc();
-    await ref.set(<String, dynamic>{
-      ...debt,
-      'debtId': ref.id,
-      'paidAmount': paidAmount,
-      'remainingAmount': totalAmount - paidAmount,
-      'currency': debt['currency'] ?? 'PKR',
-      'status': paidAmount == 0
-          ? (debt['status'] ?? 'pending')
-          : (paidAmount == totalAmount ? 'paid' : 'partial'),
-      'createdAt': now,
-      'updatedAt': now,
+    final profileRef = userRef();
+    final activityRef = _privateCollection('activities').doc();
+
+    await _firestore.runTransaction((transaction) async {
+      final profileSnapshot = await transaction.get(profileRef);
+      final now = FieldValue.serverTimestamp();
+
+      transaction.set(ref, <String, dynamic>{
+        ...debt,
+        'debtId': ref.id,
+        'direction': direction,
+        'paidAmount': paidAmount,
+        'remainingAmount': remainingAmount,
+        'currency': debt['currency'] ?? 'PKR',
+        'status': status,
+        'createdAt': now,
+        'updatedAt': now,
+      });
+
+      if (remainingAmount > 0) {
+        _applySummaryDelta(
+          transaction,
+          profileSnapshot,
+          profileRef,
+          toReceiveDelta: isLent ? remainingAmount : 0,
+          toPayDelta: isLent ? 0 : remainingAmount,
+          netBalanceDelta: isLent ? remainingAmount : -remainingAmount,
+        );
+      }
+
+      transaction.set(activityRef, <String, dynamic>{
+        'activityId': activityRef.id,
+        'type': 'debt',
+        'title': debt['personName']?.toString() ?? 'Unknown',
+        'subtitle':
+            '${isLent ? 'Lent' : 'Borrowed'} • ${debt['title'] ?? 'Debt'}',
+        'amount': totalAmount,
+        'currency': debt['currency'] ?? 'PKR',
+        'status': status == 'paid'
+            ? 'Paid'
+            : (status == 'partial' ? 'Partial' : 'Pending'),
+        'referencePath': ref.path,
+        'createdAt': now,
+      });
     });
+
     return ref.id;
   }
 
@@ -150,8 +237,38 @@ class Database {
     return _privateCollection('debts').doc(debtId).update(data);
   }
 
-  Future<void> deleteDebt(String debtId) {
-    return _privateCollection('debts').doc(debtId).delete();
+  /// Deletes a debt, removes its repayment logs, and reverses any remaining
+  /// balance from the user's dashboard summary.
+  Future<void> deleteDebt(String debtId) async {
+    final debtRef = _privateCollection('debts').doc(debtId);
+    final profileRef = userRef();
+    final repaymentsSnapshot = await debtRef.collection('repayments').get();
+
+    await _firestore.runTransaction((transaction) async {
+      final debtSnapshot = await transaction.get(debtRef);
+      if (!debtSnapshot.exists) return;
+
+      final profileSnapshot = await transaction.get(profileRef);
+      final debt = debtSnapshot.data()!;
+      final remaining = (debt['remainingAmount'] as num?)?.toDouble() ?? 0.0;
+      final isLent = debt['direction'] == 'lent';
+
+      if (remaining > 0) {
+        _applySummaryDelta(
+          transaction,
+          profileSnapshot,
+          profileRef,
+          toReceiveDelta: isLent ? -remaining : 0,
+          toPayDelta: isLent ? 0 : -remaining,
+          netBalanceDelta: isLent ? -remaining : remaining,
+        );
+      }
+
+      for (final repaymentDoc in repaymentsSnapshot.docs) {
+        transaction.delete(repaymentDoc.reference);
+      }
+      transaction.delete(debtRef);
+    });
   }
 
   Stream<QuerySnapshot<Map<String, dynamic>>> watchDebts({String? direction}) {
@@ -165,8 +282,7 @@ class Database {
   /// Records a repayment atomically.
   ///
   /// This transaction creates the immutable repayment log and updates the
-  /// parent debt and dashboard summary together. If the network fails, none
-  /// of these writes is applied.
+  /// parent debt, dashboard summary, and activity feed together.
   Future<void> recordRepayment({
     required String debtId,
     required num amount,
@@ -181,6 +297,7 @@ class Database {
     final debtRef = _privateCollection('debts').doc(debtId);
     final repaymentRef = debtRef.collection('repayments').doc();
     final profileRef = userRef();
+    final activityRef = _privateCollection('activities').doc();
 
     await _firestore.runTransaction((transaction) async {
       final debtSnapshot = await transaction.get(debtRef);
@@ -194,13 +311,16 @@ class Database {
       final oldPaidAmount = (debt['paidAmount'] as num).toDouble();
       final paidAmount = oldPaidAmount + amount.toDouble();
 
-      if (paidAmount > totalAmount) {
+      if (paidAmount > totalAmount + 0.001) {
         throw ArgumentError('Repayment exceeds the debt remaining balance.');
       }
 
-      final remainingAmount = totalAmount - paidAmount;
+      final clampedPaid = paidAmount > totalAmount ? totalAmount : paidAmount;
+      final remainingAmount =
+          (totalAmount - clampedPaid) < 0.01 ? 0.0 : (totalAmount - clampedPaid);
       final status = remainingAmount == 0 ? 'paid' : 'partial';
       final now = FieldValue.serverTimestamp();
+      final isLent = debt['direction'] == 'lent';
 
       transaction.set(repaymentRef, <String, dynamic>{
         'repaymentId': repaymentRef.id,
@@ -212,38 +332,33 @@ class Database {
       });
 
       transaction.update(debtRef, <String, dynamic>{
-        'paidAmount': paidAmount,
+        'paidAmount': clampedPaid,
         'remainingAmount': remainingAmount,
         'status': status,
         'updatedAt': now,
         'settledAt': remainingAmount == 0 ? now : null,
       });
 
-      // The profile cache is updated along with the debt. The exact
-      // dashboard key depends on whether money is being received or paid.
-      final summaryKey = debt['direction'] == 'lent' ? 'toReceive' : 'toPay';
-      if (profileSnapshot.exists) {
-        // A dot in a field name updates one key inside the summary map.
-        // This prevents netBalance and the other dashboard totals from being
-        // overwritten by a smaller, partial summary map.
-        transaction.update(profileRef, <String, dynamic>{
-          'summary.$summaryKey': FieldValue.increment(-amount.toDouble()),
-          'updatedAt': now,
-        });
-      } else {
-        // Legacy accounts can still record repayments before their profile
-        // exists. Create the complete summary shape instead of failing.
-        transaction.set(profileRef, <String, dynamic>{
-          'uid': requiredUid,
-          'summary': <String, dynamic>{
-            'toReceive': summaryKey == 'toReceive' ? -amount.toDouble() : 0,
-            'toPay': summaryKey == 'toPay' ? -amount.toDouble() : 0,
-            'netBalance': 0,
-            'activeBorrowedItemsCount': 0,
-          },
-          'updatedAt': now,
-        }, SetOptions(merge: true));
-      }
+      _applySummaryDelta(
+        transaction,
+        profileSnapshot,
+        profileRef,
+        toReceiveDelta: isLent ? -amount.toDouble() : 0,
+        toPayDelta: isLent ? 0 : -amount.toDouble(),
+        netBalanceDelta: isLent ? -amount.toDouble() : amount.toDouble(),
+      );
+
+      transaction.set(activityRef, <String, dynamic>{
+        'activityId': activityRef.id,
+        'type': 'repayment',
+        'title': debt['personName']?.toString() ?? 'Unknown',
+        'subtitle': 'Repayment • ${debt['title'] ?? 'Debt'}',
+        'amount': amount.toDouble(),
+        'currency': debt['currency'] ?? 'PKR',
+        'status': remainingAmount == 0 ? 'Paid' : 'Partial',
+        'referencePath': debtRef.path,
+        'createdAt': now,
+      });
     });
   }
 
@@ -260,16 +375,52 @@ class Database {
   // ---------------------------------------------------------------------------
 
   Future<String> addBorrowedItem(Map<String, dynamic> item) async {
-    final now = FieldValue.serverTimestamp();
     final ref = _privateCollection('borrowed_items').doc();
-    await ref.set(<String, dynamic>{
-      ...item,
-      'itemId': ref.id,
-      'quantity': item['quantity'] ?? 1,
-      'status': item['status'] ?? 'active',
-      'createdAt': now,
-      'updatedAt': now,
+    final profileRef = userRef();
+    final activityRef = _privateCollection('activities').doc();
+    final status = item['status']?.toString() ?? 'active';
+    final direction = item['direction']?.toString() ?? 'lent';
+
+    await _firestore.runTransaction((transaction) async {
+      final profileSnapshot = await transaction.get(profileRef);
+      final now = FieldValue.serverTimestamp();
+
+      transaction.set(ref, <String, dynamic>{
+        ...item,
+        'itemId': ref.id,
+        'direction': direction,
+        'quantity': item['quantity'] ?? 1,
+        'status': status,
+        'createdAt': now,
+        'updatedAt': now,
+      });
+
+      if (status != 'returned') {
+        _applySummaryDelta(
+          transaction,
+          profileSnapshot,
+          profileRef,
+          toReceiveDelta: 0,
+          toPayDelta: 0,
+          netBalanceDelta: 0,
+          borrowedItemsDelta: 1,
+        );
+      }
+
+      transaction.set(activityRef, <String, dynamic>{
+        'activityId': activityRef.id,
+        'type': 'borrowed_item',
+        'title': item['personName']?.toString() ?? 'Unknown',
+        'subtitle':
+            '${direction == 'lent' ? 'Lent item' : 'Borrowed item'} • ${item['itemName'] ?? 'Item'}',
+        'amount': null,
+        'currency': 'PKR',
+        'status': status == 'returned' ? 'Returned' : 'Active',
+        'referencePath': ref.path,
+        'createdAt': now,
+      });
     });
+
     return ref.id;
   }
 
@@ -281,20 +432,88 @@ class Database {
     return _privateCollection('borrowed_items').doc(itemId).update(data);
   }
 
-  /// Marks an item as returned and records when that happened.
-  Future<void> markItemReturned(String itemId) {
-    final now = FieldValue.serverTimestamp();
-    return _privateCollection('borrowed_items')
-        .doc(itemId)
-        .update(<String, dynamic>{
-          'status': 'returned',
-          'returnedDate': now,
-          'updatedAt': now,
-        });
+  /// Marks an item as returned, records when that happened, and decrements
+  /// active item count atomically.
+  Future<void> markItemReturned(String itemId) async {
+    final itemRef = _privateCollection('borrowed_items').doc(itemId);
+    final profileRef = userRef();
+    final activityRef = _privateCollection('activities').doc();
+
+    await _firestore.runTransaction((transaction) async {
+      final itemSnapshot = await transaction.get(itemRef);
+      if (!itemSnapshot.exists) return;
+
+      final item = itemSnapshot.data()!;
+      if (item['status'] == 'returned') return;
+
+      final profileSnapshot = await transaction.get(profileRef);
+      final now = FieldValue.serverTimestamp();
+
+      transaction.update(itemRef, <String, dynamic>{
+        'status': 'returned',
+        'returnedDate': now,
+        'updatedAt': now,
+      });
+
+      final currentCount = ((profileSnapshot.data()?['summary']
+              as Map<String, dynamic>?)?['activeBorrowedItemsCount'] as num?)
+          ?.toInt() ??
+          0;
+      if (currentCount > 0) {
+        _applySummaryDelta(
+          transaction,
+          profileSnapshot,
+          profileRef,
+          toReceiveDelta: 0,
+          toPayDelta: 0,
+          netBalanceDelta: 0,
+          borrowedItemsDelta: -1,
+        );
+      }
+
+      transaction.set(activityRef, <String, dynamic>{
+        'activityId': activityRef.id,
+        'type': 'borrowed_item',
+        'title': item['personName']?.toString() ?? 'Unknown',
+        'subtitle': 'Returned • ${item['itemName'] ?? 'Item'}',
+        'amount': null,
+        'currency': 'PKR',
+        'status': 'Returned',
+        'referencePath': itemRef.path,
+        'createdAt': now,
+      });
+    });
   }
 
-  Future<void> deleteBorrowedItem(String itemId) {
-    return _privateCollection('borrowed_items').doc(itemId).delete();
+  Future<void> deleteBorrowedItem(String itemId) async {
+    final itemRef = _privateCollection('borrowed_items').doc(itemId);
+    final profileRef = userRef();
+
+    await _firestore.runTransaction((transaction) async {
+      final itemSnapshot = await transaction.get(itemRef);
+      if (!itemSnapshot.exists) return;
+
+      final item = itemSnapshot.data()!;
+      final profileSnapshot = await transaction.get(profileRef);
+      final currentCount = ((profileSnapshot.data()?['summary']
+              as Map<String, dynamic>?)?['activeBorrowedItemsCount'] as num?)
+          ?.toInt() ??
+          0;
+
+      if (item['status'] != 'returned' && currentCount > 0) {
+        _applySummaryDelta(
+          transaction,
+          profileSnapshot,
+          profileRef,
+          toReceiveDelta: 0,
+          toPayDelta: 0,
+          netBalanceDelta: 0,
+          borrowedItemsDelta: -1,
+        );
+      }
+
+      transaction.delete(itemRef);
+    });
   }
 
   Stream<QuerySnapshot<Map<String, dynamic>>> watchBorrowedItems({
