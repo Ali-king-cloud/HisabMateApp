@@ -4,6 +4,7 @@ import 'package:firebase_core/firebase_core.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:material_ui/material_ui.dart' as mui;
 
 import 'controllers/auth_controller.dart';
 import 'firebase_options.dart';
@@ -37,6 +38,17 @@ class HisabMateApp extends StatelessWidget {
         Get.put(AuthController());
       }),
       theme: ThemeData(primarySwatch: Colors.green),
+      localizationsDelegates: const [
+        mui.DefaultMaterialLocalizations.delegate,
+      ],
+      builder: (context, child) {
+        return mui.Theme(
+          data: mui.ThemeData(primarySwatch: mui.Colors.green),
+          child: mui.ScaffoldMessenger(
+            child: child ?? const mui.SizedBox.shrink(),
+          ),
+        );
+      },
       home: const SplashScreen(),
       getPages: [
         GetPage(name: '/onboarding', page: () => const OnboardingScreen()),
