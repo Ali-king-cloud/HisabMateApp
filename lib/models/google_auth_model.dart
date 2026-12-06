@@ -2,7 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
-class AuthService {
+class GoogleAuthModel {
   final FirebaseAuth _auth = FirebaseAuth.instance;
   static Future<void>? _googleInitFuture;
 
@@ -13,9 +13,9 @@ class AuthService {
     return _googleInitFuture ??= GoogleSignIn.instance
         .initialize(clientId: clientId, serverClientId: serverClientId)
         .catchError((Object error) {
-      _googleInitFuture = null;
-      throw error;
-    });
+          _googleInitFuture = null;
+          throw error;
+        });
   }
 
   // Google Sign-In
@@ -25,8 +25,9 @@ class AuthService {
   }) async {
     try {
       if (kIsWeb) {
-        final UserCredential userCredential =
-            await _auth.signInWithPopup(GoogleAuthProvider());
+        final UserCredential userCredential = await _auth.signInWithPopup(
+          GoogleAuthProvider(),
+        );
         return userCredential.user;
       }
 
@@ -41,8 +42,8 @@ class AuthService {
         );
       }
 
-      final GoogleSignInAccount googleUser =
-          await GoogleSignIn.instance.authenticate();
+      final GoogleSignInAccount googleUser = await GoogleSignIn.instance
+          .authenticate();
 
       final String? idToken = googleUser.authentication.idToken;
       final GoogleSignInClientAuthorization? authorization = await googleUser
@@ -59,8 +60,9 @@ class AuthService {
         accessToken: accessToken,
       );
 
-      final UserCredential userCredential =
-          await _auth.signInWithCredential(credential);
+      final UserCredential userCredential = await _auth.signInWithCredential(
+        credential,
+      );
 
       return userCredential.user;
     } on GoogleSignInException catch (e) {

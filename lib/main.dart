@@ -1,15 +1,22 @@
-
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:material_ui/material_ui.dart';
+// GetMaterialApp's theme parameter requires Flutter's ThemeData type.
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+import 'package:get/get.dart';
+
+import 'controllers/auth_controller.dart';
 import 'firebase_options.dart';
+import 'screens/forgot_password_screen.dart';
+import 'screens/home_screen.dart';
+import 'screens/login_screen.dart';
+import 'screens/onboarding_screen.dart';
+import 'screens/signup_screen.dart';
 import 'screens/splash_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   // Initialize Firebase Authentication and restore any persisted user session.
   await FirebaseAuth.instance.authStateChanges().first.timeout(
     const Duration(seconds: 5),
@@ -23,13 +30,24 @@ class HisabMateApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
+    return GetMaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'HisabMate',
-      theme: ThemeData(
-        primarySwatch: Colors.green,
-      ),
+      initialBinding: BindingsBuilder(() {
+        Get.put(AuthController());
+      }),
+      theme: ThemeData(primarySwatch: Colors.green),
       home: const SplashScreen(),
+      getPages: [
+        GetPage(name: '/onboarding', page: () => const OnboardingScreen()),
+        GetPage(name: '/login', page: () => const LoginScreen()),
+        GetPage(name: '/signup', page: () => const SignUpScreen()),
+        GetPage(
+          name: '/forgot-password',
+          page: () => const ForgotPasswordScreen(),
+        ),
+        GetPage(name: '/home', page: () => const HomeScreen()),
+      ],
     );
   }
 }

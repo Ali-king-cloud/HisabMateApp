@@ -1,9 +1,8 @@
-
 import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'onboarding_screen.dart';
-import 'home_screen.dart';
+import 'package:get/get.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -13,7 +12,6 @@ class SplashScreen extends StatefulWidget {
 }
 
 class _SplashScreenState extends State<SplashScreen> {
-
   @override
   void initState() {
     super.initState();
@@ -22,16 +20,7 @@ class _SplashScreenState extends State<SplashScreen> {
       if (!mounted) return;
 
       final user = FirebaseAuth.instance.currentUser;
-      Widget targetScreen = user != null
-          ? const HomeScreen()
-          : const OnboardingScreen();
-
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (context) => targetScreen,
-        ),
-      );
+      Get.offAllNamed(user != null ? '/home' : '/onboarding');
     });
   }
 
@@ -44,11 +33,7 @@ class _SplashScreenState extends State<SplashScreen> {
 
         decoration: const BoxDecoration(
           gradient: LinearGradient(
-            colors: [
-              Color(0xFF005A0A),
-              Color(0xFF008014),
-              Color(0xFF005A0A),
-            ],
+            colors: [Color(0xFF005A0A), Color(0xFF008014), Color(0xFF005A0A)],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
@@ -57,7 +42,6 @@ class _SplashScreenState extends State<SplashScreen> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-
             // Wallet Logo
             Container(
               padding: const EdgeInsets.all(25),
@@ -122,10 +106,7 @@ class _SplashScreenState extends State<SplashScreen> {
             // Tagline
             const Text(
               'Smart Expense & Debt Manager',
-              style: TextStyle(
-                fontSize: 19,
-                color: Colors.white,
-              ),
+              style: TextStyle(fontSize: 19, color: Colors.white),
             ),
           ],
         ),

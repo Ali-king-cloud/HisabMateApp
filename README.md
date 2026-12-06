@@ -1,17 +1,42 @@
-# hisabmateapp
+# HisabMate
 
-A new Flutter project.
+HisabMate is a Flutter expense and debt manager. The app uses Firebase
+Authentication and GetX with a simple MVC-style structure.
 
-## Getting Started
+## Project structure
 
-This project is a starting point for a Flutter application.
+```text
+lib/
+  controllers/  App actions and screen state, including authentication
+  models/      Firebase Authentication and Google sign-in operations
+  screens/     App screens and user interface
+  widgets/     Reusable interface components
+  database/    Local database setup
+```
 
-A few resources to get you started if this is your first Flutter project:
+`main.dart` initializes Firebase, registers the authentication controller, and
+sets up the named routes used by the authentication screens.
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+## Authentication
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+- Registration creates a Firebase account, saves the user's profile, sends a
+  verification email, then signs out until the user verifies their address.
+- Email/password login refreshes the Firebase user and only opens the dashboard
+  after the email is verified. An unverified user is sent another verification
+  email.
+- Forgot password sends Firebase's password reset email.
+- Logout signs out from Firebase and returns to the onboarding screen. Firebase
+  handles persisting and clearing its local authentication session.
+
+Before testing, enable **Email/Password** in Firebase Console under
+**Authentication → Sign-in method**. Configure the project's email templates
+and make sure Firestore rules allow authenticated users to save their own
+profile documents.
+
+## Run and test
+
+```sh
+flutter pub get
+flutter run
+flutter test
+```

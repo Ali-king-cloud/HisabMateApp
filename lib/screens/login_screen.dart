@@ -1,12 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:get/get.dart';
 
-// import 'package:google_sign_in/google_sign_in.dart';
-import 'signup_screen.dart';
-import 'forgot_password_screen.dart';
-import 'home_screen.dart';
-import 'google_signin.dart';
-import '../database.dart';
+import '../controllers/auth_controller.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -17,12 +13,11 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
+  final AuthController _authController = Get.find<AuthController>();
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
-  final AuthService _authService = AuthService();
 
   bool _obscurePassword = true;
-  bool _isLoading = false;
 
   @override
   void dispose() {
@@ -33,92 +28,36 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _login() async {
     if (_formKey.currentState!.validate()) {
-      setState(() {
-        _isLoading = true;
-      });
-
       try {
-        await FirebaseAuth.instance.signInWithEmailAndPassword(
+        final loggedIn = await _authController.login(
           email: _emailController.text.trim(),
-          password: _passwordController.text.trim(),
+          password: _passwordController.text,
         );
-
-        final user = FirebaseAuth.instance.currentUser;
-        if (user != null) {
-          await Database().saveUserProfile(<String, dynamic>{
-            'uid': user.uid,
-            'displayName': user.displayName ?? '',
-            'email': user.email ?? _emailController.text.trim(),
-            'photoUrl': user.photoURL,
-            'authProviders': user.providerData
-                .map((provider) => provider.providerId)
-                .toList(),
-          });
+        if (!loggedIn) {
+          Get.snackbar(
+            'Verify your email',
+            'A new verification link was sent to your email address.',
+          );
+          return;
         }
 
-        if (!mounted) return;
-
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (context) => const HomeScreen()),
-        );
+        Get.offAllNamed('/home');
       } on FirebaseAuthException catch (e) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(e.message ?? 'Authentication failed.'),
-            backgroundColor: Colors.red,
-          ),
-        );
+        Get.snackbar('Login failed', e.message ?? 'Please try again.');
       } catch (e) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('An unexpected error occurred: $e'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      } finally {
-        if (mounted) {
-          setState(() {
-            _isLoading = false;
-          });
-        }
+        Get.snackbar('Login failed', 'An unexpected error occurred: $e');
       }
     }
   }
 
   Future<void> _loginWithGoogle() async {
-    setState(() {
-      _isLoading = true;
-    });
-
     try {
-      final user = await _authService.signInWithGoogle();
-      if (!mounted) return;
-
-      if (user != null) {
-        await Database().saveUserProfile(<String, dynamic>{
-          'uid': user.uid,
-          'displayName': user.displayName ?? '',
-          'email': user.email,
-          'photoUrl': user.photoURL,
-          'authProviders': user.providerData
-              .map((provider) => provider.providerId)
-              .toList(),
-        });
-        if (!mounted) return;
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (context) => const HomeScreen()),
-        );
+      final loggedIn = await _authController.loginWithGoogle();
+      if (loggedIn) {
+        Get.offAllNamed('/home');
       }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
-      }
+    } catch (e) {
+      Get.snackbar('Google sign-in failed', 'Please try again. Details: $e');
     }
   }
 
@@ -315,15 +254,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     Align(
                       alignment: Alignment.centerRight,
                       child: TextButton(
-                        onPressed: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) =>
-                                  const ForgotPasswordScreen(),
-                            ),
-                          );
-                        },
+                        onPressed: () => Get.toNamed('/forgot-password'),
                         child: const Text(
                           "Forgot Password?",
                           style: TextStyle(
@@ -340,48 +271,54 @@ class _LoginScreenState extends State<LoginScreen> {
                     SizedBox(
                       width: double.infinity,
                       height: 52,
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF10B981),
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
+                      child: Obx(() {
+                        final isLoading = _authController.isLoading.value;
+                        return ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF10B981),
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
                           ),
-                        ),
-                        onPressed: _isLoading ? null : _login,
-                        child: _isLoading
-                            ? const SizedBox(
-                                height: 20,
-                                width: 20,
-                                child: CircularProgressIndicator(
-                                  color: Colors.white,
-                                  strokeWidth: 2,
+                          onPressed: isLoading ? null : _login,
+                          child: isLoading
+                              ? const SizedBox(
+                                  height: 20,
+                                  width: 20,
+                                  child: CircularProgressIndicator(
+                                    color: Colors.white,
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Text(
+                                  "Login",
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
-                              )
-                            : const Text(
-                                "Login",
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                      ),
+                        );
+                      }),
                     ),
 
                     const SizedBox(height: 16),
 
-                    ElevatedButton(
-                      onPressed: _isLoading ? null : _loginWithGoogle,
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.login),
-                          SizedBox(width: 8),
-                          Text("Sign in with Google"),
-                        ],
-                      ),
-                    ),
+                    Obx(() {
+                      final isLoading = _authController.isLoading.value;
+                      return ElevatedButton(
+                        onPressed: isLoading ? null : _loginWithGoogle,
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.login),
+                            SizedBox(width: 8),
+                            Text("Sign in with Google"),
+                          ],
+                        ),
+                      );
+                    }),
 
                     const SizedBox(height: 16),
 
@@ -396,14 +333,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ),
                         GestureDetector(
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => const SignUpScreen(),
-                              ),
-                            );
-                          },
+                          onTap: () => Get.toNamed('/signup'),
                           child: const Text(
                             "Sign Up",
                             style: TextStyle(

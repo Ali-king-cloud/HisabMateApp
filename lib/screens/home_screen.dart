@@ -1,8 +1,9 @@
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../controllers/auth_controller.dart';
 import '../database.dart';
 import 'borrowed_items_screen.dart';
 import 'debt_tracking_screen.dart';
@@ -33,7 +34,9 @@ class HomeScreen extends StatelessWidget {
   String _formatAmount(num? value, {String currency = 'PKR'}) {
     final amount = (value ?? 0).toDouble();
     final isWhole = amount == amount.truncateToDouble();
-    final fixed = isWhole ? amount.toInt().toString() : amount.toStringAsFixed(2);
+    final fixed = isWhole
+        ? amount.toInt().toString()
+        : amount.toStringAsFixed(2);
     final parts = fixed.split('.');
     final intPart = parts[0].replaceAllMapped(
       RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
@@ -112,6 +115,48 @@ class HomeScreen extends StatelessWidget {
                         tooltip: 'Shared Expenses',
                       ),
                       const Icon(Icons.notifications_none),
+                      IconButton(
+                        onPressed: () async {
+                          final shouldLogout = await showDialog<bool>(
+                            context: context,
+                            builder: (context) => AlertDialog(
+                              title: const Text('Log out?'),
+                              content: const Text(
+                                'Are you sure you want to log out?',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () =>
+                                      Navigator.pop(context, false),
+                                  child: const Text('Cancel'),
+                                ),
+                                TextButton(
+                                  onPressed: () => Navigator.pop(context, true),
+                                  child: const Text('Log out'),
+                                ),
+                              ],
+                            ),
+                          );
+
+                          if (shouldLogout != true) {
+                            return;
+                          }
+
+                          try {
+                            await Get.find<AuthController>().logout();
+                            Get.offAllNamed('/onboarding');
+                          } catch (error) {
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Could not log out: $error'),
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.logout),
+                        tooltip: 'Log out',
+                      ),
                     ],
                   ),
                 ),
@@ -458,10 +503,7 @@ class HomeScreen extends StatelessWidget {
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-              ),
+              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
             ),
           ],
         ),
@@ -568,10 +610,7 @@ Widget activityCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                name,
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
+              Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
               Text(
                 subtitle,
                 style: const TextStyle(fontSize: 11, color: Colors.black54),

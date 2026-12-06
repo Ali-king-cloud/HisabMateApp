@@ -1,6 +1,5 @@
-
 import 'package:material_ui/material_ui.dart';
-import 'login_screen.dart';
+import 'package:get/get.dart';
 
 class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({super.key});
@@ -10,25 +9,21 @@ class OnboardingScreen extends StatefulWidget {
 }
 
 class _OnboardingScreenState extends State<OnboardingScreen> {
-
   final PageController _pageController = PageController();
   int _currentPage = 0;
 
   final List<OnboardingItem> _items = [
     OnboardingItem(
       title: "Track Expenses Easily",
-      description:
-      "Easily record shared bills with friends, roommates, and family. Keep a clear log of money lent or borrowed, and see real-time balances of who owes who. Simplify your group expenses and maintain accurate records with HisabMate.",
+      description: "Easily record shared bills with friends, roommates, and family. Keep a clear log of money lent or borrowed, and see real-time balances of who owes who. Simplify your group expenses and maintain accurate records with HisabMate.",
     ),
     OnboardingItem(
       title: "Manage Debts & Repayments",
-      description:
-      "Keep track of full or partial repayments effortlessly. HisabMate automatically calculates remaining balances so you never lose track of what's paid and what's pending.",
+      description: "Keep track of full or partial repayments effortlessly. HisabMate automatically calculates remaining balances so you never lose track of what's paid and what's pending.",
     ),
     OnboardingItem(
       title: "Borrowed Items & Reminders",
-      description:
-      "Never lose personal belongings again. Track books, chargers, and tools lent or borrowed with expected return dates and helpful reminders.",
+      description: "Never lose personal belongings again. Track books, chargers, and tools lent or borrowed with expected return dates and helpful reminders.",
     ),
   ];
 
@@ -40,21 +35,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   void _handleButtonPress() {
     if (_currentPage < _items.length - 1) {
-
       _pageController.nextPage(
         duration: const Duration(milliseconds: 400),
         curve: Curves.easeInOut,
       );
-
     } else {
-
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (context) => const LoginScreen(),
-        ),
-      );
-
+      Get.offAllNamed('/login');
     }
   }
 
@@ -66,7 +52,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       body: SafeArea(
         child: Column(
           children: [
-
             const SizedBox(height: 24),
 
             // Top Image / Illustration Card
@@ -84,9 +69,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
                 itemBuilder: (context, index) {
                   return Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 24.0,
-                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 24.0),
 
                     child: Container(
                       decoration: BoxDecoration(
@@ -105,7 +88,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-
                           Container(
                             height: 220,
                             margin: const EdgeInsets.all(20),
@@ -123,7 +105,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                               ),
                             ),
                           ),
-
                         ],
                       ),
                     ),
@@ -139,13 +120,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               flex: 4,
 
               child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 24.0,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 24.0),
 
                 child: Column(
                   children: [
-
                     // Title
                     Text(
                       _items[_currentPage].title,
@@ -183,12 +161,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       children: List.generate(
                         _items.length,
 
-                            (index) => AnimatedContainer(
+                        (index) => AnimatedContainer(
                           duration: const Duration(milliseconds: 300),
 
-                          margin: const EdgeInsets.symmetric(
-                            horizontal: 4.0,
-                          ),
+                          margin: const EdgeInsets.symmetric(horizontal: 4.0),
 
                           height: 8.0,
                           width: _currentPage == index ? 24.0 : 8.0,
@@ -212,7 +188,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       height: 54,
 
                       child: ElevatedButton(
-
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF10B981),
                           foregroundColor: Colors.white,
@@ -239,7 +214,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     ),
 
                     const SizedBox(height: 24),
-
                   ],
                 ),
               ),
@@ -253,12 +227,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
 // Onboarding Item Model
 class OnboardingItem {
-
   final String title;
   final String description;
 
-  OnboardingItem({
-    required this.title,
-    required this.description,
-  });
+  OnboardingItem({required this.title, required this.description});
 }
