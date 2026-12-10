@@ -1,21 +1,24 @@
 # HisabMate
 
 HisabMate is a Flutter expense and debt manager. The app uses Firebase
-Authentication and GetX with a simple MVC-style structure.
+Authentication, Firestore, and GetX in an MVC-inspired structure. Read
+[`documentry/MVC.md`](documentry/MVC.md) for the architecture overview, current
+feature boundaries, and development commands.
 
 ## Project structure
 
 ```text
 lib/
-  controllers/  App actions and screen state, including authentication
-  models/      Firebase Authentication and Google sign-in operations
-  screens/     App screens and user interface
-  widgets/     Reusable interface components
-  database/    Local database setup
+  controllers/  Screen actions, state, and coordination
+  models/       Authentication model/service operations
+  screens/      User interface (views)
+  widgets/      Reusable interface components
+  database/     Firestore data service and local SQLite setup
 ```
 
-`main.dart` initializes Firebase, registers the authentication controller, and
-sets up the named routes used by the authentication screens.
+`main.dart` initializes Firebase, registers the shared controllers and
+Firestore data service, and sets up the named routes used by the authentication
+screens.
 
 ## Authentication
 

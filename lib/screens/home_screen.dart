@@ -4,7 +4,7 @@ import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../controllers/auth_controller.dart';
-import '../database.dart';
+import '../controllers/dashboard_controller.dart';
 import 'borrowed_items_screen.dart';
 import 'debt_tracking_screen.dart';
 import 'shared_expenses_screen.dart';
@@ -65,12 +65,14 @@ class HomeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final user = FirebaseAuth.instance.currentUser;
-    final database = Database();
+    final dashboardController = Get.find<DashboardController>();
 
     return Scaffold(
       body: SafeArea(
         child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-          stream: user != null ? database.watchUserProfile(user.uid) : null,
+          stream: user != null
+              ? dashboardController.watchUserProfile(user.uid)
+              : null,
           builder: (context, profileSnapshot) {
             final profile = profileSnapshot.data?.data();
             final summary = profile?['summary'] as Map<String, dynamic>?;
@@ -336,7 +338,7 @@ class HomeScreen extends StatelessWidget {
                   child: user == null
                       ? _emptyActivityState()
                       : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                          stream: database.watchActivities(),
+                          stream: dashboardController.watchActivities(),
                           builder: (context, activitySnapshot) {
                             if (activitySnapshot.connectionState ==
                                 ConnectionState.waiting) {

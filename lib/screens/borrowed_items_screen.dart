@@ -1,18 +1,16 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../database.dart';
+import '../controllers/borrowed_items_controller.dart';
 
 /// Tracks physical items lent out or borrowed, expected return dates,
 /// overdue alerts, and provides a one-click "Wapis Mil Gayi" / Return action.
 class BorrowedItemsScreen extends StatefulWidget {
   final String initialFilter;
 
-  const BorrowedItemsScreen({
-    super.key,
-    this.initialFilter = 'all',
-  });
+  const BorrowedItemsScreen({super.key, this.initialFilter = 'all'});
 
   @override
   State<BorrowedItemsScreen> createState() => _BorrowedItemsScreenState();
@@ -24,7 +22,8 @@ class _BorrowedItemsScreenState extends State<BorrowedItemsScreen> {
   static const Color indigo = Color(0xFF4846B9);
   static const Color amber = Color(0xFFF39A22);
 
-  final Database _database = Database();
+  final BorrowedItemsController _borrowedItemsController =
+      Get.find<BorrowedItemsController>();
   final TextEditingController _searchController = TextEditingController();
 
   late String _selectedFilter;
@@ -137,7 +136,7 @@ class _BorrowedItemsScreenState extends State<BorrowedItemsScreen> {
   ) async {
     setState(() => _returningIds.add(itemId));
     try {
-      await _database.markItemReturned(itemId);
+      await _borrowedItemsController.markItemReturned(itemId);
       final itemName = item['itemName']?.toString() ?? 'Item';
       _showSnackBar('$itemName marked as returned (Wapis Mil Gayi)');
     } catch (e) {
@@ -172,7 +171,7 @@ class _BorrowedItemsScreenState extends State<BorrowedItemsScreen> {
 
     if (confirmed == true) {
       try {
-        await _database.deleteBorrowedItem(itemId);
+        await _borrowedItemsController.deleteBorrowedItem(itemId);
         _showSnackBar('Item removed');
       } catch (e) {
         _showSnackBar('Failed to delete item: $e', backgroundColor: red);
@@ -411,7 +410,8 @@ class _BorrowedItemsScreenState extends State<BorrowedItemsScreen> {
                           final now = DateTime.now();
                           final picked = await showDatePicker(
                             context: context,
-                            initialDate: expectedReturnDate ??
+                            initialDate:
+                                expectedReturnDate ??
                                 now.add(const Duration(days: 3)),
                             firstDate: now.subtract(const Duration(days: 30)),
                             lastDate: now.add(const Duration(days: 365 * 3)),
@@ -520,35 +520,38 @@ class _BorrowedItemsScreenState extends State<BorrowedItemsScreen> {
                                   if (!formKey.currentState!.validate()) return;
                                   setModalState(() => isSaving = true);
                                   try {
-                                    await _database.addBorrowedItem(
-                                      <String, dynamic>{
-                                        'itemName':
-                                            itemNameController.text.trim(),
-                                        'category': category,
-                                        'direction': direction,
-                                        'personName':
-                                            personNameController.text.trim(),
-                                        'personContact': contactController.text
-                                                .trim()
-                                                .isEmpty
-                                            ? null
-                                            : contactController.text.trim(),
-                                        'quantity': quantity,
-                                        'conditionNotes':
-                                            notesController.text.trim().isEmpty
-                                                ? null
-                                                : notesController.text.trim(),
-                                        'borrowedDate': Timestamp.now(),
-                                        'expectedReturnDate':
-                                            expectedReturnDate != null
-                                                ? Timestamp.fromDate(
-                                                    expectedReturnDate!,
-                                                  )
-                                                : null,
-                                        'reminderEnabled':
-                                            expectedReturnDate != null,
-                                      },
-                                    );
+                                    await _borrowedItemsController
+                                        .addBorrowedItem(<String, dynamic>{
+                                          'itemName': itemNameController.text
+                                              .trim(),
+                                          'category': category,
+                                          'direction': direction,
+                                          'personName': personNameController
+                                              .text
+                                              .trim(),
+                                          'personContact':
+                                              contactController.text
+                                                  .trim()
+                                                  .isEmpty
+                                              ? null
+                                              : contactController.text.trim(),
+                                          'quantity': quantity,
+                                          'conditionNotes':
+                                              notesController.text
+                                                  .trim()
+                                                  .isEmpty
+                                              ? null
+                                              : notesController.text.trim(),
+                                          'borrowedDate': Timestamp.now(),
+                                          'expectedReturnDate':
+                                              expectedReturnDate != null
+                                              ? Timestamp.fromDate(
+                                                  expectedReturnDate!,
+                                                )
+                                              : null,
+                                          'reminderEnabled':
+                                              expectedReturnDate != null,
+                                        });
                                     if (!sheetContext.mounted) return;
                                     Navigator.pop(sheetContext);
                                     _showSnackBar('Item added');
@@ -625,7 +628,7 @@ class _BorrowedItemsScreenState extends State<BorrowedItemsScreen> {
               child: Text('Please sign in to manage borrowed items.'),
             )
           : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-              stream: _database.watchBorrowedItems(),
+              stream: _borrowedItemsController.watchBorrowedItems(),
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(
@@ -783,12 +786,7 @@ class _BorrowedItemsScreenState extends State<BorrowedItemsScreen> {
                       child: filteredDocs.isEmpty
                           ? _emptyState()
                           : ListView.builder(
-                              padding: const EdgeInsets.fromLTRB(
-                                16,
-                                8,
-                                16,
-                                88,
-                              ),
+                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
                               itemCount: filteredDocs.length,
                               itemBuilder: (context, index) {
                                 final doc = filteredDocs[index];
@@ -855,9 +853,7 @@ class _BorrowedItemsScreenState extends State<BorrowedItemsScreen> {
         fontSize: 12,
         fontWeight: FontWeight.w600,
       ),
-      side: BorderSide(
-        color: selected ? green : Colors.grey.shade300,
-      ),
+      side: BorderSide(color: selected ? green : Colors.grey.shade300),
       onSelected: (_) {
         setState(() => _selectedFilter = key);
       },
@@ -1127,7 +1123,9 @@ class _BorrowedItemsScreenState extends State<BorrowedItemsScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
         decoration: BoxDecoration(
-          color: selected ? color.withValues(alpha: 0.12) : Colors.grey.shade100,
+          color: selected
+              ? color.withValues(alpha: 0.12)
+              : Colors.grey.shade100,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: selected ? color : Colors.grey.shade300,

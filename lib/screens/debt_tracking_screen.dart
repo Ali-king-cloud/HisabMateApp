@@ -1,18 +1,16 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../database.dart';
+import '../controllers/debt_controller.dart';
 
 /// Tracks money lent ("Udhaar Diya") and borrowed ("Udhaar Liya"),
 /// including full and partial installment repayments ("Qiston Mein Wapsi").
 class DebtTrackingScreen extends StatefulWidget {
   final String initialFilter;
 
-  const DebtTrackingScreen({
-    super.key,
-    this.initialFilter = 'all',
-  });
+  const DebtTrackingScreen({super.key, this.initialFilter = 'all'});
 
   @override
   State<DebtTrackingScreen> createState() => _DebtTrackingScreenState();
@@ -24,7 +22,7 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
   static const Color amber = Color(0xFFF39A22);
   static const Color indigo = Color(0xFF4846B9);
 
-  final Database _database = Database();
+  final DebtController _debtController = Get.find<DebtController>();
   final TextEditingController _searchController = TextEditingController();
 
   late String _selectedFilter;
@@ -45,7 +43,9 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
   String _formatAmount(num? value, {String currency = 'PKR'}) {
     final amount = (value ?? 0).toDouble();
     final isWhole = amount == amount.truncateToDouble();
-    final fixed = isWhole ? amount.toInt().toString() : amount.toStringAsFixed(2);
+    final fixed = isWhole
+        ? amount.toInt().toString()
+        : amount.toStringAsFixed(2);
     final parts = fixed.split('.');
     final intPart = parts[0].replaceAllMapped(
       RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
@@ -187,7 +187,8 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                               icon: Icons.arrow_upward_rounded,
                               color: green,
                               selected: direction == 'lent',
-                              onTap: () => setModalState(() => direction = 'lent'),
+                              onTap: () =>
+                                  setModalState(() => direction = 'lent'),
                             ),
                           ),
                           const SizedBox(width: 10),
@@ -275,7 +276,8 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                           final now = DateTime.now();
                           final picked = await showDatePicker(
                             context: context,
-                            initialDate: dueDate ?? now.add(const Duration(days: 7)),
+                            initialDate:
+                                dueDate ?? now.add(const Duration(days: 7)),
                             firstDate: now.subtract(const Duration(days: 365)),
                             lastDate: now.add(const Duration(days: 365 * 5)),
                           );
@@ -338,31 +340,37 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                                   setModalState(() => isSaving = true);
                                   try {
                                     final amount = double.parse(
-                                      amountController.text
-                                          .trim()
-                                          .replaceAll(',', ''),
+                                      amountController.text.trim().replaceAll(
+                                        ',',
+                                        '',
+                                      ),
                                     );
-                                    await _database.addDebt(<String, dynamic>{
-                                      'direction': direction,
-                                      'personName': personController.text.trim(),
-                                      'personContact':
-                                          contactController.text.trim().isEmpty
-                                              ? null
-                                              : contactController.text.trim(),
-                                      'title': titleController.text.trim(),
-                                      'totalAmount': amount,
-                                      'paidAmount': 0,
-                                      'currency': 'PKR',
-                                      'issuedDate': Timestamp.now(),
-                                      'dueDate': dueDate != null
-                                          ? Timestamp.fromDate(dueDate!)
-                                          : null,
-                                      'reminderEnabled': dueDate != null,
-                                      'notes':
-                                          notesController.text.trim().isEmpty
-                                              ? null
-                                              : notesController.text.trim(),
-                                    });
+                                    await _debtController.addDebt(
+                                      <String, dynamic>{
+                                        'direction': direction,
+                                        'personName': personController.text
+                                            .trim(),
+                                        'personContact':
+                                            contactController.text
+                                                .trim()
+                                                .isEmpty
+                                            ? null
+                                            : contactController.text.trim(),
+                                        'title': titleController.text.trim(),
+                                        'totalAmount': amount,
+                                        'paidAmount': 0,
+                                        'currency': 'PKR',
+                                        'issuedDate': Timestamp.now(),
+                                        'dueDate': dueDate != null
+                                            ? Timestamp.fromDate(dueDate!)
+                                            : null,
+                                        'reminderEnabled': dueDate != null,
+                                        'notes':
+                                            notesController.text.trim().isEmpty
+                                            ? null
+                                            : notesController.text.trim(),
+                                      },
+                                    );
                                     if (!sheetContext.mounted) return;
                                     Navigator.pop(sheetContext);
                                     _showSnackBar('Debt record added');
@@ -490,8 +498,8 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                             backgroundColor: green.withValues(alpha: 0.1),
                             side: BorderSide.none,
                             onPressed: () {
-                              amountController.text = remaining ==
-                                      remaining.truncateToDouble()
+                              amountController.text =
+                                  remaining == remaining.truncateToDouble()
                                   ? remaining.toInt().toString()
                                   : remaining.toStringAsFixed(2);
                             },
@@ -500,16 +508,14 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                             ActionChip(
                               label: Text(
                                 'Half (${_formatAmount(remaining / 2, currency: currency)})',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                ),
+                                style: const TextStyle(fontSize: 12),
                               ),
                               onPressed: () {
                                 final half = remaining / 2;
                                 amountController.text =
                                     half == half.truncateToDouble()
-                                        ? half.toInt().toString()
-                                        : half.toStringAsFixed(2);
+                                    ? half.toInt().toString()
+                                    : half.toStringAsFixed(2);
                               },
                             ),
                         ],
@@ -592,11 +598,12 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                                   setModalState(() => isSaving = true);
                                   try {
                                     final amount = double.parse(
-                                      amountController.text
-                                          .trim()
-                                          .replaceAll(',', ''),
+                                      amountController.text.trim().replaceAll(
+                                        ',',
+                                        '',
+                                      ),
                                     );
-                                    await _database.recordRepayment(
+                                    await _debtController.recordRepayment(
                                       debtId: debtId,
                                       amount: amount,
                                       paymentMethod: paymentMethod,
@@ -704,7 +711,7 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                   const Divider(height: 24),
                   Expanded(
                     child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                      stream: _database.watchRepayments(debtId),
+                      stream: _debtController.watchRepayments(debtId),
                       builder: (context, snapshot) {
                         if (snapshot.connectionState ==
                             ConnectionState.waiting) {
@@ -724,14 +731,15 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                         return ListView.separated(
                           controller: scrollController,
                           itemCount: docs.length,
-                          separatorBuilder: (_, _) =>
-                              const Divider(height: 16),
+                          separatorBuilder: (_, _) => const Divider(height: 16),
                           itemBuilder: (context, index) {
                             final rep = docs[index].data();
                             final amount = rep['amount'] as num?;
-                            final method = rep['paymentMethod']
-                                    ?.toString()
-                                    .replaceAll('_', ' ') ??
+                            final method =
+                                rep['paymentMethod']?.toString().replaceAll(
+                                  '_',
+                                  ' ',
+                                ) ??
                                 'cash';
                             final note = rep['note']?.toString();
                             final paidAt = _readTimestamp(rep['paidAt']);
@@ -799,7 +807,7 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
 
     if (confirmed == true) {
       try {
-        await _database.deleteDebt(debtId);
+        await _debtController.deleteDebt(debtId);
         _showSnackBar('Debt record deleted');
       } catch (e) {
         _showSnackBar('Failed to delete: $e', backgroundColor: red);
@@ -831,11 +839,9 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
         centerTitle: true,
       ),
       body: user == null
-          ? const Center(
-              child: Text('Please sign in to manage your debts.'),
-            )
+          ? const Center(child: Text('Please sign in to manage your debts.'))
           : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-              stream: _database.watchDebts(),
+              stream: _debtController.watchDebts(),
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(
@@ -984,12 +990,7 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                       child: filteredDocs.isEmpty
                           ? _emptyState()
                           : ListView.builder(
-                              padding: const EdgeInsets.fromLTRB(
-                                16,
-                                8,
-                                16,
-                                88,
-                              ),
+                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
                               itemCount: filteredDocs.length,
                               itemBuilder: (context, index) {
                                 final doc = filteredDocs[index];
@@ -1084,9 +1085,7 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
         fontSize: 12,
         fontWeight: FontWeight.w600,
       ),
-      side: BorderSide(
-        color: selected ? green : Colors.grey.shade300,
-      ),
+      side: BorderSide(color: selected ? green : Colors.grey.shade300),
       onSelected: (_) {
         setState(() => _selectedFilter = key);
       },
@@ -1131,7 +1130,9 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                 radius: 20,
                 backgroundColor: directionColor.withValues(alpha: 0.12),
                 child: Icon(
-                  isLent ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
+                  isLent
+                      ? Icons.arrow_upward_rounded
+                      : Icons.arrow_downward_rounded,
                   color: directionColor,
                   size: 20,
                 ),
@@ -1331,8 +1332,9 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
     bool alignEnd = false,
   }) {
     return Column(
-      crossAxisAlignment:
-          alignEnd ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      crossAxisAlignment: alignEnd
+          ? CrossAxisAlignment.end
+          : CrossAxisAlignment.start,
       children: [
         Text(
           label,
@@ -1397,7 +1399,9 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
         decoration: BoxDecoration(
-          color: selected ? color.withValues(alpha: 0.12) : Colors.grey.shade100,
+          color: selected
+              ? color.withValues(alpha: 0.12)
+              : Colors.grey.shade100,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: selected ? color : Colors.grey.shade300,

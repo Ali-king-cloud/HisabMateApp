@@ -1,22 +1,22 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:get/get.dart';
 
-import '../database.dart';
+import '../database/firestore_database.dart';
 import '../models/auth_model.dart';
 import '../models/google_auth_model.dart';
 
 class AuthController extends GetxController {
   final AuthModel _authModel;
   final GoogleAuthModel _googleAuthModel;
-  final Database _database;
+  final FirestoreDatabase _database;
 
   AuthController({
     AuthModel? authModel,
     GoogleAuthModel? googleAuthModel,
-    Database? database,
+    FirestoreDatabase? database,
   }) : _authModel = authModel ?? AuthModel(),
        _googleAuthModel = googleAuthModel ?? GoogleAuthModel(),
-       _database = database ?? Database();
+       _database = database ?? FirestoreDatabase();
 
   final RxBool isLoading = false.obs;
 

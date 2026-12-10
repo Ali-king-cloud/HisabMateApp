@@ -1,7 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
-/// Central Firestore data service for HisabMate.
+/// Firestore data service for HisabMate.
 ///
 /// The database is split into:
 /// - `users/{uid}` documents and private subcollections for personal data.
@@ -9,8 +9,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 ///
 /// Keeping database code here prevents screen files from repeating collection
 /// paths and lets one change update every screen consistently.
-class Database {
-  Database({FirebaseFirestore? firestore})
+class FirestoreDatabase {
+  FirestoreDatabase({FirebaseFirestore? firestore})
     : _firestore = firestore ?? FirebaseFirestore.instance;
 
   final FirebaseFirestore _firestore;
@@ -139,8 +139,9 @@ class Database {
         updates['summary.netBalance'] = FieldValue.increment(netBalanceDelta);
       }
       if (borrowedItemsDelta != 0) {
-        updates['summary.activeBorrowedItemsCount'] =
-            FieldValue.increment(borrowedItemsDelta);
+        updates['summary.activeBorrowedItemsCount'] = FieldValue.increment(
+          borrowedItemsDelta,
+        );
       }
       transaction.update(profileRef, updates);
     } else {
@@ -151,8 +152,9 @@ class Database {
           'toReceive': toReceiveDelta,
           'toPay': toPayDelta,
           'netBalance': netBalanceDelta,
-          'activeBorrowedItemsCount':
-              borrowedItemsDelta > 0 ? borrowedItemsDelta : 0,
+          'activeBorrowedItemsCount': borrowedItemsDelta > 0
+              ? borrowedItemsDelta
+              : 0,
         },
         'createdAt': now,
         'updatedAt': now,
@@ -316,8 +318,9 @@ class Database {
       }
 
       final clampedPaid = paidAmount > totalAmount ? totalAmount : paidAmount;
-      final remainingAmount =
-          (totalAmount - clampedPaid) < 0.01 ? 0.0 : (totalAmount - clampedPaid);
+      final remainingAmount = (totalAmount - clampedPaid) < 0.01
+          ? 0.0
+          : (totalAmount - clampedPaid);
       final status = remainingAmount == 0 ? 'paid' : 'partial';
       final now = FieldValue.serverTimestamp();
       final isLent = debt['direction'] == 'lent';
@@ -455,9 +458,11 @@ class Database {
         'updatedAt': now,
       });
 
-      final currentCount = ((profileSnapshot.data()?['summary']
-              as Map<String, dynamic>?)?['activeBorrowedItemsCount'] as num?)
-          ?.toInt() ??
+      final currentCount =
+          ((profileSnapshot.data()?['summary']
+                      as Map<String, dynamic>?)?['activeBorrowedItemsCount']
+                  as num?)
+              ?.toInt() ??
           0;
       if (currentCount > 0) {
         _applySummaryDelta(
@@ -495,9 +500,11 @@ class Database {
 
       final item = itemSnapshot.data()!;
       final profileSnapshot = await transaction.get(profileRef);
-      final currentCount = ((profileSnapshot.data()?['summary']
-              as Map<String, dynamic>?)?['activeBorrowedItemsCount'] as num?)
-          ?.toInt() ??
+      final currentCount =
+          ((profileSnapshot.data()?['summary']
+                      as Map<String, dynamic>?)?['activeBorrowedItemsCount']
+                  as num?)
+              ?.toInt() ??
           0;
 
       if (item['status'] != 'returned' && currentCount > 0) {

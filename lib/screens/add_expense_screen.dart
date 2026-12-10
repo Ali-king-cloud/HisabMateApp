@@ -1,12 +1,15 @@
-
 import 'package:material_ui/material_ui.dart';
+
+import '../controllers/shared_expenses_controller.dart';
 
 class AddExpenseScreen extends StatefulWidget {
   final List<String> availableMembers;
+  final SharedExpensesController controller;
 
   const AddExpenseScreen({
     super.key,
     required this.availableMembers,
+    required this.controller,
   });
 
   @override
@@ -40,17 +43,14 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
   }
 
   void showMessage(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   void saveExpense() {
     final title = titleController.text.trim();
 
-    final amountText = amountController.text
-        .trim()
-        .replaceAll(',', '');
+    final amountText = amountController.text.trim().replaceAll(',', '');
 
     final amount = double.tryParse(amountText);
 
@@ -74,22 +74,12 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
       return;
     }
 
-    final share = amount / selectedMembers.length;
-
-    final participants = selectedMembers.map((member) {
-      return {
-        'name': member,
-        'share': share,
-      };
-    }).toList();
-
-    final expenseData = <String, dynamic>{
-      'title': title,
-      'amount': amount,
-      'payer': selectedPayer,
-      'participants': participants,
-      'date': DateTime.now().toIso8601String(),
-    };
+    final expenseData = widget.controller.createExpense(
+      title: title,
+      amount: amount,
+      payer: selectedPayer!,
+      participants: selectedMembers,
+    );
 
     // Send expense data back to Shared Expenses screen.
     Navigator.pop(context, expenseData);
@@ -113,10 +103,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
         elevation: 0,
         leading: IconButton(
           onPressed: () => Navigator.pop(context),
-          icon: const Icon(
-            Icons.arrow_back,
-            color: Colors.black,
-          ),
+          icon: const Icon(Icons.arrow_back, color: Colors.black),
         ),
         title: const Text(
           'Add Expense',
@@ -134,10 +121,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Title',
-              style: TextStyle(fontWeight: FontWeight.w600),
-            ),
+            const Text('Title', style: TextStyle(fontWeight: FontWeight.w600)),
 
             const SizedBox(height: 7),
 
@@ -168,10 +152,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
 
             const SizedBox(height: 16),
 
-            const Text(
-              'Payer',
-              style: TextStyle(fontWeight: FontWeight.w600),
-            ),
+            const Text('Payer', style: TextStyle(fontWeight: FontWeight.w600)),
 
             const SizedBox(height: 7),
 
@@ -196,20 +177,14 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
 
             const Text(
               'Select Participants',
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-                fontSize: 15,
-              ),
+              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
             ),
 
             const SizedBox(height: 5),
 
             const Text(
               'Choose the members who will share this expense.',
-              style: TextStyle(
-                color: Colors.grey,
-                fontSize: 12,
-              ),
+              style: TextStyle(color: Colors.grey, fontSize: 12),
             ),
 
             const SizedBox(height: 12),
@@ -228,18 +203,11 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
                   activeColor: green,
                   value: isSelected,
                   controlAffinity: ListTileControlAffinity.leading,
-                  title: Text(
-                    member,
-                    style: const TextStyle(fontSize: 14),
-                  ),
+                  title: Text(member, style: const TextStyle(fontSize: 14)),
                   secondary: CircleAvatar(
                     radius: 16,
                     backgroundColor: green.withOpacity(0.1),
-                    child: const Icon(
-                      Icons.person,
-                      size: 19,
-                      color: green,
-                    ),
+                    child: const Icon(Icons.person, size: 19, color: green),
                   ),
                   onChanged: (value) {
                     setState(() {
@@ -269,17 +237,12 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
                 children: [
                   const Text(
                     'Expense Summary',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: green,
-                    ),
+                    style: TextStyle(fontWeight: FontWeight.bold, color: green),
                   ),
 
                   const SizedBox(height: 10),
 
-                  Text(
-                    'Selected Members: ${selectedMembers.length}',
-                  ),
+                  Text('Selected Members: ${selectedMembers.length}'),
 
                   const SizedBox(height: 5),
 
@@ -311,10 +274,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
                 ),
                 child: const Text(
                   'Save Expense',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.bold,
-                  ),
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                 ),
               ),
             ),
@@ -329,26 +289,18 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
       hintText: hint,
       filled: true,
       fillColor: Colors.white,
-      contentPadding: const EdgeInsets.symmetric(
-        horizontal: 12,
-        vertical: 14,
-      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(9),
         borderSide: const BorderSide(color: Colors.grey),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(9),
-        borderSide: const BorderSide(
-          color: Color(0xFFB8C8C5),
-        ),
+        borderSide: const BorderSide(color: Color(0xFFB8C8C5)),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(9),
-        borderSide: const BorderSide(
-          color: green,
-          width: 1.5,
-        ),
+        borderSide: const BorderSide(color: green, width: 1.5),
       ),
     );
   }

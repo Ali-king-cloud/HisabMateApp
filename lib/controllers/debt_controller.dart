@@ -1,0 +1,43 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:get/get.dart';
+
+import '../database/firestore_database.dart';
+
+class DebtController extends GetxController {
+  DebtController({FirestoreDatabase? database})
+    : _database = database ?? FirestoreDatabase();
+
+  final FirestoreDatabase _database;
+
+  Future<String> addDebt(Map<String, dynamic> debt) {
+    return _database.addDebt(debt);
+  }
+
+  Future<void> recordRepayment({
+    required String debtId,
+    required num amount,
+    required String paymentMethod,
+    String? note,
+    Timestamp? paidAt,
+  }) {
+    return _database.recordRepayment(
+      debtId: debtId,
+      amount: amount,
+      paymentMethod: paymentMethod,
+      note: note,
+      paidAt: paidAt,
+    );
+  }
+
+  Future<void> deleteDebt(String debtId) {
+    return _database.deleteDebt(debtId);
+  }
+
+  Stream<QuerySnapshot<Map<String, dynamic>>> watchDebts({String? direction}) {
+    return _database.watchDebts(direction: direction);
+  }
+
+  Stream<QuerySnapshot<Map<String, dynamic>>> watchRepayments(String debtId) {
+    return _database.watchRepayments(debtId);
+  }
+}

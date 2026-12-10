@@ -1,26 +1,23 @@
-
 import 'package:material_ui/material_ui.dart';
+
+import '../controllers/shared_expenses_controller.dart';
 import 'add_expense_screen.dart';
 
 class SharedExpensesScreen extends StatefulWidget {
   const SharedExpensesScreen({super.key});
 
   @override
-  State<SharedExpensesScreen> createState() =>
-      _SharedExpensesScreenState();
+  State<SharedExpensesScreen> createState() => _SharedExpensesScreenState();
 }
 
 class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
   static const green = Color(0xFF079F78);
 
-  // Members added by the user.
-  final List<String> members = [];
+  final SharedExpensesController _controller = SharedExpensesController();
+  List<String> get members => _controller.members;
+  List<Map<String, dynamic>> get expenses => _controller.expenses;
 
-  // Expenses saved by the user.
-  final List<Map<String, dynamic>> expenses = [];
-
-  final TextEditingController memberController =
-  TextEditingController();
+  final TextEditingController memberController = TextEditingController();
 
   @override
   void dispose() {
@@ -31,26 +28,15 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
   // Add a new group member.
   void addMember() {
     final name = memberController.text.trim();
-
-    if (name.isEmpty) return;
-
-    final alreadyExists = members.any(
-          (member) => member.toLowerCase() == name.toLowerCase(),
-    );
-
-    if (alreadyExists) {
+    if (!_controller.addMember(name)) {
+      if (name.isEmpty) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('This member already exists'),
-        ),
+        const SnackBar(content: Text('This member already exists')),
       );
       return;
     }
 
-    setState(() {
-      members.add(name);
-      memberController.clear();
-    });
+    setState(memberController.clear);
 
     Navigator.pop(context);
   }
@@ -101,9 +87,7 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
       builder: (dialogContext) {
         return AlertDialog(
           title: const Text('Delete Member?'),
-          content: Text(
-            'Are you sure you want to delete $name?',
-          ),
+          content: Text('Are you sure you want to delete $name?'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext),
@@ -112,21 +96,15 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
             TextButton(
               onPressed: () {
                 setState(() {
-                  members.removeAt(index);
+                  _controller.removeMemberAt(index);
                 });
 
                 Navigator.pop(dialogContext);
 
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('$name deleted'),
-                  ),
-                );
+                ScaffoldMessenger.of(context)
+                    .showSnackBar(SnackBar(content: Text('$name deleted')));
               },
-              child: const Text(
-                'Delete',
-                style: TextStyle(color: Colors.red),
-              ),
+              child: const Text('Delete', style: TextStyle(color: Colors.red)),
             ),
           ],
         );
@@ -144,15 +122,10 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
             return AlertDialog(
               title: Row(
                 children: [
-                  const Expanded(
-                    child: Text('Group Members'),
-                  ),
+                  const Expanded(child: Text('Group Members')),
                   Text(
                     '${members.length}',
-                    style: const TextStyle(
-                      color: green,
-                      fontSize: 15,
-                    ),
+                    style: const TextStyle(color: green, fontSize: 15),
                   ),
                 ],
               ),
@@ -160,52 +133,45 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
                 width: double.maxFinite,
                 child: members.isEmpty
                     ? const Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text(
-                    'No members added yet.',
-                    textAlign: TextAlign.center,
-                  ),
-                )
+                        padding: EdgeInsets.all(16),
+                        child: Text(
+                          'No members added yet.',
+                          textAlign: TextAlign.center,
+                        ),
+                      )
                     : ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: members.length,
-                  itemBuilder: (context, index) {
-                    return ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: CircleAvatar(
-                        backgroundColor:
-                        green.withOpacity(0.1),
-                        child: const Icon(
-                          Icons.person,
-                          color: green,
-                        ),
-                      ),
-                      title: Text(members[index]),
-                      trailing: IconButton(
-                        icon: const Icon(
-                          Icons.delete_outline,
-                          color: Colors.red,
-                        ),
-                        onPressed: () {
-                          final name = members[index];
+                        shrinkWrap: true,
+                        itemCount: members.length,
+                        itemBuilder: (context, index) {
+                          return ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: CircleAvatar(
+                              backgroundColor: green.withOpacity(0.1),
+                              child: const Icon(Icons.person, color: green),
+                            ),
+                            title: Text(members[index]),
+                            trailing: IconButton(
+                              icon: const Icon(
+                                Icons.delete_outline,
+                                color: Colors.red,
+                              ),
+                              onPressed: () {
+                                final name = members[index];
 
-                          setState(() {
-                            members.removeAt(index);
-                          });
+                                setState(() {
+                                  _controller.removeMemberAt(index);
+                                });
 
-                          updateDialog(() {});
+                                updateDialog(() {});
 
-                          ScaffoldMessenger.of(context)
-                              .showSnackBar(
-                            SnackBar(
-                              content: Text('$name deleted'),
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('$name deleted')),
+                                );
+                              },
                             ),
                           );
                         },
                       ),
-                    );
-                  },
-                ),
               ),
               actions: [
                 TextButton(
@@ -235,9 +201,7 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
   Future<void> openAddExpenseScreen() async {
     if (members.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please add group members first'),
-        ),
+        const SnackBar(content: Text('Please add group members first')),
       );
       showAddMemberDialog();
       return;
@@ -248,21 +212,20 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
       MaterialPageRoute(
         builder: (context) => AddExpenseScreen(
           availableMembers: List<String>.from(members),
+          controller: _controller,
         ),
       ),
     );
 
     if (result != null) {
       setState(() {
-        expenses.insert(0, result);
+        _controller.addExpense(result);
       });
 
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Expense added successfully'),
-        ),
+        const SnackBar(content: Text('Expense added successfully')),
       );
     }
   }
@@ -276,10 +239,7 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
         backgroundColor: Colors.white,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(
-            Icons.arrow_back,
-            color: Colors.black,
-          ),
+          icon: const Icon(Icons.arrow_back, color: Colors.black),
           onPressed: () => Navigator.pop(context),
         ),
         title: const Text(
@@ -294,10 +254,7 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
         actions: [
           IconButton(
             onPressed: showMembersDialog,
-            icon: const Icon(
-              Icons.people_outline,
-              color: green,
-            ),
+            icon: const Icon(Icons.people_outline, color: green),
             tooltip: 'Manage Members',
           ),
         ],
@@ -314,19 +271,14 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
                 const Expanded(
                   child: Text(
                     'Group Members',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                   ),
                 ),
                 TextButton.icon(
                   onPressed: showAddMemberDialog,
                   icon: const Icon(Icons.add, size: 18),
                   label: const Text('Add Member'),
-                  style: TextButton.styleFrom(
-                    foregroundColor: green,
-                  ),
+                  style: TextButton.styleFrom(foregroundColor: green),
                 ),
               ],
             ),
@@ -336,47 +288,41 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
             height: 85,
             child: members.isEmpty
                 ? const Center(
-              child: Text(
-                'No members yet. Add your first member.',
-                style: TextStyle(color: Colors.grey),
-              ),
-            )
+                    child: Text(
+                      'No members yet. Add your first member.',
+                      style: TextStyle(color: Colors.grey),
+                    ),
+                  )
                 : ListView.builder(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(
-                horizontal: 16,
-              ),
-              itemCount: members.length,
-              itemBuilder: (context, index) {
-                return Container(
-                  width: 75,
-                  margin: const EdgeInsets.only(right: 12),
-                  child: Column(
-                    children: [
-                      GestureDetector(
-                        onLongPress: () => deleteMember(index),
-                        child: CircleAvatar(
-                          radius: 23,
-                          backgroundColor:
-                          green.withOpacity(0.1),
-                          child: const Icon(
-                            Icons.person,
-                            color: green,
-                          ),
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: members.length,
+                    itemBuilder: (context, index) {
+                      return Container(
+                        width: 75,
+                        margin: const EdgeInsets.only(right: 12),
+                        child: Column(
+                          children: [
+                            GestureDetector(
+                              onLongPress: () => deleteMember(index),
+                              child: CircleAvatar(
+                                radius: 23,
+                                backgroundColor: green.withOpacity(0.1),
+                                child: const Icon(Icons.person, color: green),
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              members[index],
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                          ],
                         ),
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        members[index],
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11),
-                      ),
-                    ],
+                      );
+                    },
                   ),
-                );
-              },
-            ),
           ),
 
           const Divider(height: 24),
@@ -389,18 +335,12 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
                 const Expanded(
                   child: Text(
                     'Your Expenses',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                   ),
                 ),
                 Text(
                   '${expenses.length} Expenses',
-                  style: const TextStyle(
-                    color: Colors.grey,
-                    fontSize: 12,
-                  ),
+                  style: const TextStyle(color: Colors.grey, fontSize: 12),
                 ),
               ],
             ),
@@ -410,43 +350,38 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
           Expanded(
             child: expenses.isEmpty
                 ? Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.receipt_long_outlined,
-                    size: 60,
-                    color: Colors.grey.shade400,
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'No expenses added yet',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.grey,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.receipt_long_outlined,
+                          size: 60,
+                          color: Colors.grey.shade400,
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'No expenses added yet',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.grey,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        const Text(
+                          'Tap + to add your first expense',
+                          style: TextStyle(color: Colors.grey, fontSize: 12),
+                        ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(height: 5),
-                  const Text(
-                    'Tap + to add your first expense',
-                    style: TextStyle(
-                      color: Colors.grey,
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
-              ),
-            )
+                  )
                 : ListView.builder(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 16,
-              ),
-              itemCount: expenses.length,
-              itemBuilder: (context, index) {
-                return expenseCard(expenses[index]);
-              },
-            ),
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: expenses.length,
+                    itemBuilder: (context, index) {
+                      return expenseCard(expenses[index]);
+                    },
+                  ),
           ),
         ],
       ),
@@ -462,8 +397,7 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
 
   // Dynamic expense card.
   Widget expenseCard(Map<String, dynamic> expense) {
-    final participants =
-        expense['participants'] as List<dynamic>? ?? [];
+    final participants = expense['participants'] as List<dynamic>? ?? [];
 
     final amount = (expense['amount'] as num?) ?? 0;
 
@@ -487,10 +421,7 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
           children: [
             Text(
               expense['title']?.toString() ?? '',
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.bold,
-              ),
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
             ),
 
             const SizedBox(height: 8),
@@ -508,20 +439,14 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
 
             Text(
               'Paid by: ${expense['payer'] ?? ''}',
-              style: const TextStyle(
-                fontSize: 12,
-                color: Colors.blueGrey,
-              ),
+              style: const TextStyle(fontSize: 12, color: Colors.blueGrey),
             ),
 
             const SizedBox(height: 8),
 
             const Text(
               'Participants:',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-              ),
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
             ),
 
             const SizedBox(height: 4),
@@ -533,10 +458,7 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
                 final name = participant['name']?.toString() ?? '';
 
                 return Chip(
-                  label: Text(
-                    name,
-                    style: const TextStyle(fontSize: 11),
-                  ),
+                  label: Text(name, style: const TextStyle(fontSize: 11)),
                   backgroundColor: green.withOpacity(0.1),
                   side: BorderSide.none,
                   visualDensity: VisualDensity.compact,

@@ -6,7 +6,11 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart' as mui;
 
+import 'controllers/borrowed_items_controller.dart';
 import 'controllers/auth_controller.dart';
+import 'controllers/dashboard_controller.dart';
+import 'controllers/debt_controller.dart';
+import 'database/firestore_database.dart';
 import 'firebase_options.dart';
 import 'screens/forgot_password_screen.dart';
 import 'screens/home_screen.dart';
@@ -35,12 +39,15 @@ class HisabMateApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       title: 'HisabMate',
       initialBinding: BindingsBuilder(() {
-        Get.put(AuthController());
+        final database = FirestoreDatabase();
+        Get.put<FirestoreDatabase>(database);
+        Get.put(AuthController(database: database));
+        Get.put(DebtController(database: database));
+        Get.put(BorrowedItemsController(database: database));
+        Get.put(DashboardController(database: database));
       }),
       theme: ThemeData(primarySwatch: Colors.green),
-      localizationsDelegates: const [
-        mui.DefaultMaterialLocalizations.delegate,
-      ],
+      localizationsDelegates: const [mui.DefaultMaterialLocalizations.delegate],
       builder: (context, child) {
         return mui.Theme(
           data: mui.ThemeData(primarySwatch: mui.Colors.green),
