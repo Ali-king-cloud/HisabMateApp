@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../controllers/debt_controller.dart';
+import '../models/debt_model.dart';
 
 /// Tracks money lent ("Udhaar Diya") and borrowed ("Udhaar Liya"),
 /// including full and partial installment repayments ("Qiston Mein Wapsi").
@@ -79,10 +80,10 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
     return null;
   }
 
-  bool _isOverdue(Map<String, dynamic> debt) {
-    final remaining = (debt['remainingAmount'] as num?)?.toDouble() ?? 0.0;
+  bool _isOverdue(DebtModel debt) {
+    final remaining = debt.remainingAmount ?? 0.0;
     if (remaining <= 0) return false;
-    final dueDate = _readTimestamp(debt['dueDate']);
+    final dueDate = debt.dueDate;
     if (dueDate == null) return false;
     final today = DateTime.now();
     final todayStart = DateTime(today.year, today.month, today.day);
@@ -90,9 +91,9 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
     return dueDay.isBefore(todayStart);
   }
 
-  String _effectiveStatus(Map<String, dynamic> debt) {
-    final remaining = (debt['remainingAmount'] as num?)?.toDouble() ?? 0.0;
-    final paid = (debt['paidAmount'] as num?)?.toDouble() ?? 0.0;
+  String _effectiveStatus(DebtModel debt) {
+    final remaining = debt.remainingAmount ?? 0.0;
+    final paid = debt.paidAmount;
     if (remaining <= 0) return 'Paid';
     if (_isOverdue(debt)) return 'Overdue';
     if (paid > 0) return 'Partial';
@@ -345,35 +346,40 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                                         '',
                                       ),
                                     );
-                                    await _debtController.addDebt(
-                                      <String, dynamic>{
-                                        'direction': direction,
-                                        'personName': personController.text
-                                            .trim(),
-                                        'personContact':
-                                            contactController.text
-                                                .trim()
-                                                .isEmpty
-                                            ? null
-                                            : contactController.text.trim(),
-                                        'title': titleController.text.trim(),
-                                        'totalAmount': amount,
-                                        'paidAmount': 0,
-                                        'currency': 'PKR',
-                                        'issuedDate': Timestamp.now(),
-                                        'dueDate': dueDate != null
-                                            ? Timestamp.fromDate(dueDate!)
-                                            : null,
-                                        'reminderEnabled': dueDate != null,
-                                        'notes':
-                                            notesController.text.trim().isEmpty
-                                            ? null
-                                            : notesController.text.trim(),
-                                      },
-                                    );
+                                    final debtId = await _debtController
+                                        .addDebt(
+                                          DebtModel(
+                                            direction: direction,
+                                            personName: personController.text
+                                                .trim(),
+                                            personContact:
+                                                contactController.text
+                                                    .trim()
+                                                    .isEmpty
+                                                ? null
+                                                : contactController.text.trim(),
+                                            title: titleController.text.trim(),
+                                            totalAmount: amount,
+                                            issuedDate: DateTime.now(),
+                                            dueDate: dueDate,
+                                            reminderEnabled: dueDate != null,
+                                            notes:
+                                                notesController.text
+                                                    .trim()
+                                                    .isEmpty
+                                                ? null
+                                                : notesController.text.trim(),
+                                          ),
+                                        );
+                                    final pendingSync = await _debtController
+                                        .isPendingSync(debtId);
                                     if (!sheetContext.mounted) return;
                                     Navigator.pop(sheetContext);
-                                    _showSnackBar('Debt record added');
+                                    _showSnackBar(
+                                      pendingSync
+                                          ? 'Debt saved on this device; sync is pending'
+                                          : 'Debt record added',
+                                    );
                                   } catch (e) {
                                     setModalState(() => isSaving = false);
                                     _showSnackBar(
@@ -419,13 +425,10 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
     );
   }
 
-  Future<void> _showRepaymentSheet(
-    String debtId,
-    Map<String, dynamic> debt,
-  ) async {
+  Future<void> _showRepaymentSheet(String debtId, DebtModel debt) async {
     final formKey = GlobalKey<FormState>();
-    final remaining = (debt['remainingAmount'] as num?)?.toDouble() ?? 0.0;
-    final currency = debt['currency']?.toString() ?? 'PKR';
+    final remaining = debt.remainingAmount ?? 0.0;
+    final currency = debt.currency;
     final amountController = TextEditingController();
     final noteController = TextEditingController();
 
@@ -476,7 +479,7 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '${debt['personName']} • Remaining: ${_formatAmount(remaining, currency: currency)}',
+                        '${debt.personName} • Remaining: ${_formatAmount(remaining, currency: currency)}',
                         style: const TextStyle(
                           fontSize: 13,
                           color: Colors.black54,
@@ -663,8 +666,8 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
     );
   }
 
-  void _showRepaymentHistorySheet(String debtId, Map<String, dynamic> debt) {
-    final currency = debt['currency']?.toString() ?? 'PKR';
+  void _showRepaymentHistorySheet(String debtId, DebtModel debt) {
+    final currency = debt.currency;
 
     showModalBottomSheet<void>(
       context: context,
@@ -697,7 +700,7 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    'Installment History • ${debt['personName']}',
+                    'Installment History • ${debt.personName}',
                     style: const TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.bold,
@@ -705,7 +708,7 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '${debt['title']} • Total ${_formatAmount(debt['totalAmount'] as num?, currency: currency)}',
+                    '${debt.title} • Total ${_formatAmount(debt.totalAmount, currency: currency)}',
                     style: const TextStyle(fontSize: 12, color: Colors.black54),
                   ),
                   const Divider(height: 24),
@@ -840,7 +843,7 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
       ),
       body: user == null
           ? const Center(child: Text('Please sign in to manage your debts.'))
-          : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          : StreamBuilder<List<DebtModel>>(
               stream: _debtController.watchDebts(),
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
@@ -862,16 +865,14 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                   );
                 }
 
-                final allDocs = snapshot.data?.docs ?? [];
+                final allDocs = snapshot.data ?? <DebtModel>[];
                 double totalToReceive = 0;
                 double totalToPay = 0;
 
-                for (final doc in allDocs) {
-                  final data = doc.data();
-                  final remaining =
-                      (data['remainingAmount'] as num?)?.toDouble() ?? 0.0;
+                for (final debt in allDocs) {
+                  final remaining = debt.remainingAmount ?? 0.0;
                   if (remaining > 0) {
-                    if (data['direction'] == 'lent') {
+                    if (debt.direction == 'lent') {
                       totalToReceive += remaining;
                     } else {
                       totalToPay += remaining;
@@ -879,22 +880,20 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                   }
                 }
 
-                final filteredDocs = allDocs.where((doc) {
-                  final data = doc.data();
-                  final status = _effectiveStatus(data);
+                final filteredDocs = allDocs.where((debt) {
+                  final status = _effectiveStatus(debt);
                   final matchesFilter = switch (_selectedFilter) {
-                    'lent' => data['direction'] == 'lent' && status != 'Paid',
+                    'lent' => debt.direction == 'lent' && status != 'Paid',
                     'borrowed' =>
-                      data['direction'] == 'borrowed' && status != 'Paid',
+                      debt.direction == 'borrowed' && status != 'Paid',
                     'settled' => status == 'Paid',
                     _ => true,
                   };
                   if (!matchesFilter) return false;
 
                   if (_searchQuery.isEmpty) return true;
-                  final person =
-                      data['personName']?.toString().toLowerCase() ?? '';
-                  final title = data['title']?.toString().toLowerCase() ?? '';
+                  final person = debt.personName.toLowerCase();
+                  final title = debt.title.toLowerCase();
                   return person.contains(_searchQuery) ||
                       title.contains(_searchQuery);
                 }).toList();
@@ -994,7 +993,7 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                               itemCount: filteredDocs.length,
                               itemBuilder: (context, index) {
                                 final doc = filteredDocs[index];
-                                return _debtCard(doc.id, doc.data());
+                                return _debtCard(doc.debtId!, doc);
                               },
                             ),
                     ),
@@ -1092,20 +1091,20 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
     );
   }
 
-  Widget _debtCard(String debtId, Map<String, dynamic> debt) {
-    final isLent = debt['direction'] == 'lent';
+  Widget _debtCard(String debtId, DebtModel debt) {
+    final isLent = debt.direction == 'lent';
     final directionColor = isLent ? green : red;
-    final personName = debt['personName']?.toString() ?? 'Unknown';
-    final title = debt['title']?.toString() ?? '';
-    final currency = debt['currency']?.toString() ?? 'PKR';
-    final total = (debt['totalAmount'] as num?)?.toDouble() ?? 0.0;
-    final paid = (debt['paidAmount'] as num?)?.toDouble() ?? 0.0;
-    final remaining = (debt['remainingAmount'] as num?)?.toDouble() ?? 0.0;
+    final personName = debt.personName;
+    final title = debt.title;
+    final currency = debt.currency;
+    final total = debt.totalAmount;
+    final paid = debt.paidAmount;
+    final remaining = debt.remainingAmount ?? 0.0;
     final progress = total > 0 ? (paid / total).clamp(0.0, 1.0) : 0.0;
     final status = _effectiveStatus(debt);
     final statusColor = _statusColor(status);
-    final dueDate = _readTimestamp(debt['dueDate']);
-    final notes = debt['notes']?.toString();
+    final dueDate = debt.dueDate;
+    final notes = debt.notes;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -1177,6 +1176,15 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                   ),
                 ),
               ),
+              if (debt.isPendingSync)
+                const Padding(
+                  padding: EdgeInsets.only(left: 6),
+                  child: Icon(
+                    Icons.cloud_upload_outlined,
+                    color: Colors.orange,
+                    size: 18,
+                  ),
+                ),
               IconButton(
                 onPressed: () => _confirmDeleteDebt(debtId, personName),
                 icon: const Icon(

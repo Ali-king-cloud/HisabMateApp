@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 // GetMaterialApp's theme parameter requires Flutter's ThemeData type.
@@ -11,6 +13,7 @@ import 'controllers/auth_controller.dart';
 import 'controllers/dashboard_controller.dart';
 import 'controllers/debt_controller.dart';
 import 'database/firestore_database.dart';
+import 'database/sync_service.dart';
 import 'firebase_options.dart';
 import 'screens/forgot_password_screen.dart';
 import 'screens/home_screen.dart';
@@ -41,6 +44,9 @@ class HisabMateApp extends StatelessWidget {
       initialBinding: BindingsBuilder(() {
         final database = FirestoreDatabase();
         Get.put<FirestoreDatabase>(database);
+        final syncService = SyncService(firestoreDatabase: database);
+        Get.put<SyncService>(syncService);
+        unawaited(syncService.start());
         Get.put(AuthController(database: database));
         Get.put(DebtController(database: database));
         Get.put(BorrowedItemsController(database: database));

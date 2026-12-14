@@ -1,9 +1,32 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
+
+class PendingWrite {
+  const PendingWrite({
+    required this.id,
+    required this.uid,
+    required this.entity,
+    required this.documentId,
+    required this.payload,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String uid;
+  final String entity;
+  final String documentId;
+  final Map<String, dynamic> payload;
+  final DateTime createdAt;
+}
 
 class DatabaseHelper {
   static Database? _database;
   static final DatabaseHelper instance = DatabaseHelper._();
+  static final StreamController<void> _pendingChanges =
+      StreamController<void>.broadcast();
   static const Set<String> _tables = <String>{
     'contacts',
     'debts',
@@ -35,9 +58,12 @@ class DatabaseHelper {
     final String path = join(await getDatabasesPath(), 'hisabmate.db');
     return await openDatabase(
       path,
-      version: 1,
+      version: 2,
       onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
       onCreate: _onCreate,
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) await _createOutbox(db);
+      },
     );
   }
 
@@ -222,15 +248,119 @@ class DatabaseHelper {
       )
     ''');
 
-    await db.execute(
-      'CREATE INDEX idx_debts_uid_status ON debts(uid, status)',
-    );
+    await db.execute('CREATE INDEX idx_debts_uid_status ON debts(uid, status)');
     await db.execute(
       'CREATE INDEX idx_items_uid_status ON borrowed_items(uid, status)',
     );
     await db.execute(
       'CREATE INDEX idx_notifications_uid_read ON notifications(uid, is_read)',
     );
+    await _createOutbox(db);
+  }
+
+  Future<void> _createOutbox(Database db) {
+    return db
+        .execute('''
+      CREATE TABLE pending_writes (
+        id TEXT PRIMARY KEY,
+        uid TEXT NOT NULL,
+        entity TEXT NOT NULL,
+        document_id TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT
+      )
+    ''')
+        .then(
+          (_) => db.execute(
+            'CREATE INDEX idx_pending_writes_user ON pending_writes(uid, created_at)',
+          ),
+        );
+  }
+
+  Stream<void> get pendingWriteChanges => _pendingChanges.stream;
+
+  Future<void> enqueueWrite({
+    required String id,
+    required String uid,
+    required String entity,
+    required String documentId,
+    required Map<String, dynamic> payload,
+  }) async {
+    final db = await database;
+    await db.insert('pending_writes', <String, Object?>{
+      'id': id,
+      'uid': uid,
+      'entity': entity,
+      'document_id': documentId,
+      'payload': jsonEncode(_jsonSafe(payload)),
+      'created_at': DateTime.now().toUtc().toIso8601String(),
+    }, conflictAlgorithm: ConflictAlgorithm.abort);
+    _pendingChanges.add(null);
+  }
+
+  Future<List<PendingWrite>> getPendingWrites({String? uid}) async {
+    final db = await database;
+    final rows = await db.query(
+      'pending_writes',
+      where: uid == null ? null : 'uid = ?',
+      whereArgs: uid == null ? null : <Object?>[uid],
+      orderBy: 'created_at ASC',
+    );
+    return rows.map((row) {
+      return PendingWrite(
+        id: row['id']! as String,
+        uid: row['uid']! as String,
+        entity: row['entity']! as String,
+        documentId: row['document_id']! as String,
+        payload: Map<String, dynamic>.from(
+          jsonDecode(row['payload']! as String) as Map,
+        ),
+        createdAt: DateTime.parse(row['created_at']! as String),
+      );
+    }).toList();
+  }
+
+  Future<bool> hasPendingWrite(String id, {required String uid}) async {
+    final db = await database;
+    final rows = await db.query(
+      'pending_writes',
+      columns: <String>['id'],
+      where: 'id = ? AND uid = ?',
+      whereArgs: <Object?>[id, uid],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
+  Future<void> removePendingWrite(String id) async {
+    final db = await database;
+    await db.delete(
+      'pending_writes',
+      where: 'id = ?',
+      whereArgs: <Object?>[id],
+    );
+    _pendingChanges.add(null);
+  }
+
+  Future<void> recordPendingWriteFailure(String id, String error) async {
+    final db = await database;
+    await db.rawUpdate(
+      'UPDATE pending_writes SET attempts = attempts + 1, last_error = ? WHERE id = ?',
+      <Object?>[error, id],
+    );
+  }
+
+  Object? _jsonSafe(Object? value) {
+    if (value is DateTime) return value.toUtc().toIso8601String();
+    if (value is Map) {
+      return value.map(
+        (key, entry) => MapEntry(key.toString(), _jsonSafe(entry)),
+      );
+    }
+    if (value is Iterable) return value.map(_jsonSafe).toList();
+    return value;
   }
 
   Future<void> upsert(
@@ -240,11 +370,10 @@ class DatabaseHelper {
   ) async {
     _validateTable(table);
     final db = await database;
-    await db.insert(
-      table,
-      <String, dynamic>{...values, 'id': id},
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    await db.insert(table, <String, dynamic>{
+      ...values,
+      'id': id,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   Future<List<Map<String, dynamic>>> getAll(

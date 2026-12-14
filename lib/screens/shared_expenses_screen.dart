@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../controllers/shared_expenses_controller.dart';
+import '../models/expense_model.dart';
+import '../models/group_member_model.dart';
+import '../models/group_model.dart';
 import 'add_expense_screen.dart';
 
 class SharedExpensesScreen extends StatefulWidget {
@@ -14,219 +17,154 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
   static const green = Color(0xFF079F78);
 
   final SharedExpensesController _controller = SharedExpensesController();
-  List<String> get members => _controller.members;
-  List<Map<String, dynamic>> get expenses => _controller.expenses;
+  String? _selectedGroupId;
 
-  final TextEditingController memberController = TextEditingController();
-
-  @override
-  void dispose() {
-    memberController.dispose();
-    super.dispose();
+  void _showMessage(String message, {bool isError = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: isError ? Colors.red : green,
+      ),
+    );
   }
 
-  // Add a new group member.
-  void addMember() {
-    final name = memberController.text.trim();
-    if (!_controller.addMember(name)) {
-      if (name.isEmpty) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('This member already exists')),
-      );
-      return;
+  Future<void> _createGroup() async {
+    final name = await _askForName(
+      title: 'Create Expense Group',
+      fieldHint: 'e.g. Hostel Roommates',
+      action: 'Create',
+    );
+    if (name == null) return;
+    try {
+      final groupId = await _controller.createGroup(name);
+      if (!mounted) return;
+      setState(() => _selectedGroupId = groupId);
+      _showMessage('Group created');
+    } catch (error) {
+      _showMessage('Could not create group: $error', isError: true);
     }
-
-    setState(memberController.clear);
-
-    Navigator.pop(context);
   }
 
-  // Show dialog to add a member.
-  void showAddMemberDialog() {
-    memberController.clear();
-
-    showDialog(
+  Future<String?> _askForName({
+    required String title,
+    required String fieldHint,
+    required String action,
+  }) async {
+    final nameController = TextEditingController();
+    final result = await showDialog<String>(
       context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          title: const Text('Add Group Member'),
-          content: TextField(
-            controller: memberController,
-            autofocus: true,
-            decoration: const InputDecoration(
-              hintText: 'Enter member name',
-              border: OutlineInputBorder(),
-            ),
-            onSubmitted: (_) => addMember(),
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: nameController,
+          autofocus: true,
+          decoration: InputDecoration(
+            hintText: fieldHint,
+            border: const OutlineInputBorder(),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel'),
+          onSubmitted: (value) => Navigator.pop(dialogContext, value),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () =>
+                Navigator.pop(dialogContext, nameController.text.trim()),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: green,
+              foregroundColor: Colors.white,
             ),
-            ElevatedButton(
-              onPressed: addMember,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: green,
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Add Member'),
-            ),
-          ],
-        );
-      },
+            child: Text(action),
+          ),
+        ],
+      ),
     );
+    nameController.dispose();
+    return result;
   }
 
-  // Delete a group member.
-  void deleteMember(int index) {
-    final name = members[index];
-
-    showDialog(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          title: const Text('Delete Member?'),
-          content: Text('Are you sure you want to delete $name?'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel'),
-            ),
-            TextButton(
-              onPressed: () {
-                setState(() {
-                  _controller.removeMemberAt(index);
-                });
-
-                Navigator.pop(dialogContext);
-
-                ScaffoldMessenger.of(context)
-                    .showSnackBar(SnackBar(content: Text('$name deleted')));
-              },
-              child: const Text('Delete', style: TextStyle(color: Colors.red)),
-            ),
-          ],
-        );
-      },
+  Future<void> _addMember(
+    String groupId,
+    List<GroupMemberModel> currentMembers,
+  ) async {
+    final name = await _askForName(
+      title: 'Add Group Member',
+      fieldHint: 'Enter member name',
+      action: 'Add',
     );
-  }
-
-  // Display all members.
-  void showMembersDialog() {
-    showDialog(
-      context: context,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (context, updateDialog) {
-            return AlertDialog(
-              title: Row(
-                children: [
-                  const Expanded(child: Text('Group Members')),
-                  Text(
-                    '${members.length}',
-                    style: const TextStyle(color: green, fontSize: 15),
-                  ),
-                ],
-              ),
-              content: SizedBox(
-                width: double.maxFinite,
-                child: members.isEmpty
-                    ? const Padding(
-                        padding: EdgeInsets.all(16),
-                        child: Text(
-                          'No members added yet.',
-                          textAlign: TextAlign.center,
-                        ),
-                      )
-                    : ListView.builder(
-                        shrinkWrap: true,
-                        itemCount: members.length,
-                        itemBuilder: (context, index) {
-                          return ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: CircleAvatar(
-                              backgroundColor: green.withOpacity(0.1),
-                              child: const Icon(Icons.person, color: green),
-                            ),
-                            title: Text(members[index]),
-                            trailing: IconButton(
-                              icon: const Icon(
-                                Icons.delete_outline,
-                                color: Colors.red,
-                              ),
-                              onPressed: () {
-                                final name = members[index];
-
-                                setState(() {
-                                  _controller.removeMemberAt(index);
-                                });
-
-                                updateDialog(() {});
-
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('$name deleted')),
-                                );
-                              },
-                            ),
-                          );
-                        },
-                      ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext),
-                  child: const Text('Close'),
-                ),
-                ElevatedButton(
-                  onPressed: () {
-                    Navigator.pop(dialogContext);
-                    showAddMemberDialog();
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: green,
-                    foregroundColor: Colors.white,
-                  ),
-                  child: const Text('Add Member'),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-  }
-
-  // Open Add Expense screen and receive saved data.
-  Future<void> openAddExpenseScreen() async {
-    if (members.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please add group members first')),
-      );
-      showAddMemberDialog();
+    if (name == null || name.trim().isEmpty) return;
+    if (currentMembers.any(
+      (member) => member.name.toLowerCase() == name.trim().toLowerCase(),
+    )) {
+      _showMessage('This member already exists', isError: true);
       return;
     }
+    try {
+      await _controller.addMember(groupId, name);
+      _showMessage('Member added');
+    } catch (error) {
+      _showMessage('Could not add member: $error', isError: true);
+    }
+  }
 
-    final result = await Navigator.push<Map<String, dynamic>>(
+  Future<void> _deleteMember(String groupId, GroupMemberModel member) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete Member?'),
+        content: Text('Are you sure you want to delete ${member.name}?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete', style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || member.memberId == null) return;
+    try {
+      await _controller.deleteMember(groupId, member.memberId!);
+      _showMessage('${member.name} deleted');
+    } catch (error) {
+      _showMessage('Could not delete member: $error', isError: true);
+    }
+  }
+
+  Future<void> _addExpense(
+    String groupId,
+    List<GroupMemberModel> members,
+  ) async {
+    if (members.isEmpty) {
+      _showMessage('Add group members before creating an expense');
+      return;
+    }
+    final expense = await Navigator.push<ExpenseModel>(
       context,
       MaterialPageRoute(
         builder: (context) => AddExpenseScreen(
-          availableMembers: List<String>.from(members),
+          availableMembers: members,
           controller: _controller,
         ),
       ),
     );
-
-    if (result != null) {
-      setState(() {
-        _controller.addExpense(result);
-      });
-
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Expense added successfully')),
+    if (expense == null) return;
+    try {
+      final expenseId = await _controller.addExpense(groupId, expense);
+      final pendingSync = await _controller.isExpensePendingSync(expenseId);
+      _showMessage(
+        pendingSync
+            ? 'Expense saved on this device; sync is pending'
+            : 'Expense added successfully',
       );
+    } catch (error) {
+      _showMessage('Could not save expense: $error', isError: true);
     }
   }
 
@@ -234,7 +172,6 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF7F9FC),
-
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0,
@@ -253,154 +190,216 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
         centerTitle: true,
         actions: [
           IconButton(
-            onPressed: showMembersDialog,
-            icon: const Icon(Icons.people_outline, color: green),
-            tooltip: 'Manage Members',
+            onPressed: _createGroup,
+            icon: const Icon(Icons.create_new_folder_outlined, color: green),
+            tooltip: 'Create group',
           ),
         ],
       ),
-
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Members section
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 10),
-            child: Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'Group Members',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                  ),
-                ),
-                TextButton.icon(
-                  onPressed: showAddMemberDialog,
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('Add Member'),
-                  style: TextButton.styleFrom(foregroundColor: green),
-                ),
-              ],
-            ),
-          ),
-
-          SizedBox(
-            height: 85,
-            child: members.isEmpty
-                ? const Center(
-                    child: Text(
-                      'No members yet. Add your first member.',
-                      style: TextStyle(color: Colors.grey),
-                    ),
-                  )
-                : ListView.builder(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    itemCount: members.length,
-                    itemBuilder: (context, index) {
-                      return Container(
-                        width: 75,
-                        margin: const EdgeInsets.only(right: 12),
-                        child: Column(
-                          children: [
-                            GestureDetector(
-                              onLongPress: () => deleteMember(index),
-                              child: CircleAvatar(
-                                radius: 23,
-                                backgroundColor: green.withOpacity(0.1),
-                                child: const Icon(Icons.person, color: green),
-                              ),
-                            ),
-                            const SizedBox(height: 5),
-                            Text(
-                              members[index],
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 11),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-          ),
-
-          const Divider(height: 24),
-
-          // Expense heading
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-            child: Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'Your Expenses',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                  ),
-                ),
-                Text(
-                  '${expenses.length} Expenses',
-                  style: const TextStyle(color: Colors.grey, fontSize: 12),
-                ),
-              ],
-            ),
-          ),
-
-          // Expense list
-          Expanded(
-            child: expenses.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.receipt_long_outlined,
-                          size: 60,
-                          color: Colors.grey.shade400,
-                        ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'No expenses added yet',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.grey,
-                          ),
-                        ),
-                        const SizedBox(height: 5),
-                        const Text(
-                          'Tap + to add your first expense',
-                          style: TextStyle(color: Colors.grey, fontSize: 12),
-                        ),
-                      ],
-                    ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    itemCount: expenses.length,
-                    itemBuilder: (context, index) {
-                      return expenseCard(expenses[index]);
-                    },
-                  ),
-          ),
-        ],
-      ),
-
-      floatingActionButton: FloatingActionButton(
-        backgroundColor: green,
-        foregroundColor: Colors.white,
-        onPressed: openAddExpenseScreen,
-        child: const Icon(Icons.add, size: 30),
+      body: StreamBuilder<List<GroupModel>>(
+        stream: _controller.watchGroups(),
+        builder: (context, groupSnapshot) {
+          if (groupSnapshot.hasError) {
+            return _errorState('Unable to load groups: ${groupSnapshot.error}');
+          }
+          if (groupSnapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator(color: green));
+          }
+          final groups = groupSnapshot.data ?? const <GroupModel>[];
+          if (groups.isEmpty) return _emptyGroups();
+          var group = groups.first;
+          for (final item in groups) {
+            if (item.groupId == _selectedGroupId) {
+              group = item;
+              break;
+            }
+          }
+          return _groupContent(group, groups);
+        },
       ),
     );
   }
 
-  // Dynamic expense card.
-  Widget expenseCard(Map<String, dynamic> expense) {
-    final participants = expense['participants'] as List<dynamic>? ?? [];
+  Widget _groupContent(GroupModel group, List<GroupModel> groups) {
+    final groupId = group.groupId!;
+    return Column(
+      children: [
+        if (groups.length > 1)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: DropdownButtonFormField<String>(
+              initialValue: groupId,
+              decoration: const InputDecoration(
+                labelText: 'Expense group',
+                border: OutlineInputBorder(),
+              ),
+              items: groups
+                  .map(
+                    (item) => DropdownMenuItem(
+                      value: item.groupId,
+                      child: Text(item.name),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (value) => setState(() => _selectedGroupId = value),
+            ),
+          )
+        else
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                group.name,
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ),
+        Expanded(
+          child: StreamBuilder<List<GroupMemberModel>>(
+            stream: _controller.watchMembers(groupId),
+            builder: (context, memberSnapshot) {
+              if (memberSnapshot.hasError) {
+                return _errorState(
+                  'Unable to load members: ${memberSnapshot.error}',
+                );
+              }
+              if (!memberSnapshot.hasData) {
+                return const Center(
+                  child: CircularProgressIndicator(color: green),
+                );
+              }
+              final members = memberSnapshot.data!;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Group Members (${members.length})',
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: () => _addMember(groupId, members),
+                          icon: const Icon(Icons.add, size: 18),
+                          label: const Text('Add Member'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  SizedBox(
+                    height: 82,
+                    child: members.isEmpty
+                        ? const Center(
+                            child: Text(
+                              'No members yet. Add your first member.',
+                              style: TextStyle(color: Colors.grey),
+                            ),
+                          )
+                        : ListView.builder(
+                            scrollDirection: Axis.horizontal,
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            itemCount: members.length,
+                            itemBuilder: (context, index) {
+                              final member = members[index];
+                              return GestureDetector(
+                                onLongPress: () =>
+                                    _deleteMember(groupId, member),
+                                child: Container(
+                                  width: 75,
+                                  margin: const EdgeInsets.only(right: 12),
+                                  child: Column(
+                                    children: [
+                                      CircleAvatar(
+                                        radius: 23,
+                                        backgroundColor: green.withValues(
+                                          alpha: 0.1,
+                                        ),
+                                        child: const Icon(
+                                          Icons.person,
+                                          color: green,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 5),
+                                      Text(
+                                        member.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 11),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                  const Divider(height: 24),
+                  Expanded(child: _expenseList(groupId)),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: () => _addExpense(groupId, members),
+                        icon: const Icon(Icons.add),
+                        label: const Text('Add Expense'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: green,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
 
-    final amount = (expense['amount'] as num?) ?? 0;
+  Widget _expenseList(String groupId) {
+    return StreamBuilder<List<ExpenseModel>>(
+      stream: _controller.watchExpenses(groupId),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return _errorState('Unable to load expenses: ${snapshot.error}');
+        }
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator(color: green));
+        }
+        final expenses = snapshot.data!;
+        if (expenses.isEmpty) {
+          return const Center(
+            child: Text(
+              'No expenses added yet',
+              style: TextStyle(color: Colors.grey),
+            ),
+          );
+        }
+        return ListView.builder(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          itemCount: expenses.length,
+          itemBuilder: (context, index) => _expenseCard(expenses[index]),
+        );
+      },
+    );
+  }
 
+  Widget _expenseCard(ExpenseModel expense) {
     return Container(
       margin: const EdgeInsets.only(bottom: 13),
       decoration: BoxDecoration(
@@ -408,7 +407,7 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
         borderRadius: BorderRadius.circular(13),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.06),
+            color: Colors.black.withValues(alpha: 0.06),
             blurRadius: 8,
             offset: const Offset(0, 3),
           ),
@@ -419,54 +418,97 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              expense['title']?.toString() ?? '',
-              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    expense.title,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                if (expense.isPendingSync)
+                  const Icon(Icons.cloud_upload_outlined, color: Colors.orange),
+              ],
             ),
-
             const SizedBox(height: 8),
-
             Text(
-              'PKR ${amount.toStringAsFixed(2)}',
+              '${expense.currency} ${expense.amount.toStringAsFixed(2)}',
               style: const TextStyle(
                 fontSize: 15,
                 fontWeight: FontWeight.w600,
                 color: green,
               ),
             ),
-
             const SizedBox(height: 6),
-
             Text(
-              'Paid by: ${expense['payer'] ?? ''}',
+              'Paid by: ${expense.payerName}',
               style: const TextStyle(fontSize: 12, color: Colors.blueGrey),
             ),
-
             const SizedBox(height: 8),
-
             const Text(
               'Participants:',
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
             ),
-
             const SizedBox(height: 4),
-
             Wrap(
               spacing: 6,
               runSpacing: 6,
-              children: participants.map((participant) {
-                final name = participant['name']?.toString() ?? '';
-
-                return Chip(
-                  label: Text(name, style: const TextStyle(fontSize: 11)),
-                  backgroundColor: green.withOpacity(0.1),
-                  side: BorderSide.none,
-                  visualDensity: VisualDensity.compact,
-                );
-              }).toList(),
+              children: expense.participants
+                  .map(
+                    (participant) => Chip(
+                      label: Text(
+                        participant.name,
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      backgroundColor: green.withValues(alpha: 0.1),
+                      side: BorderSide.none,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  )
+                  .toList(),
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _emptyGroups() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.groups_outlined, size: 56, color: green),
+            const SizedBox(height: 12),
+            const Text(
+              'Create a group to keep shared expenses synced.',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 12),
+            ElevatedButton(
+              onPressed: _createGroup,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: green,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Create Group'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _errorState(String message) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Text(message, textAlign: TextAlign.center),
       ),
     );
   }

@@ -33,7 +33,7 @@ service cloud.firestore {
 
       match /{subcollection}/{documentId} {
         allow read, write: if isSignedIn()
-          && request.auth.uid in get(
+          && request.auth.uid in getAfter(
             /databases/$(database)/documents/groups/$(groupId)
           ).data.memberUids;
       }

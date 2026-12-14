@@ -1,6 +1,17 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+import 'dart:async';
+import 'dart:developer' as developer;
+
+import '../models/borrowed_item_model.dart';
+import '../models/debt_model.dart';
+import '../models/expense_model.dart';
+import '../models/group_member_model.dart';
+import '../models/group_model.dart';
+import '../models/user_profile_model.dart';
+import 'local_database.dart';
+
 /// Firestore data service for HisabMate.
 ///
 /// The database is split into:
@@ -48,14 +59,13 @@ class FirestoreDatabase {
   ///
   /// `SetOptions(merge: true)` preserves fields that are not included in
   /// [profileData], such as notification preferences or fcmTokens.
-  Future<void> saveUserProfile(Map<String, dynamic> profileData) {
+  Future<void> saveUserProfile(UserProfileModel profileData) {
     final data = <String, dynamic>{
-      ...profileData,
-      'uid': profileData['uid'] ?? requiredUid,
+      ...profileData.toMap(),
       'updatedAt': FieldValue.serverTimestamp(),
-      'lastLoginAt': profileData['lastLoginAt'] ?? FieldValue.serverTimestamp(),
+      'lastLoginAt': FieldValue.serverTimestamp(),
     };
-    return userRef().set(data, SetOptions(merge: true));
+    return userRef(profileData.uid).set(data, SetOptions(merge: true));
   }
 
   /// Reads the signed-in user's profile once.
@@ -65,10 +75,11 @@ class FirestoreDatabase {
   }
 
   /// Listen for live profile changes (for example, updated dashboard totals).
-  Stream<DocumentSnapshot<Map<String, dynamic>>> watchUserProfile([
-    String? uid,
-  ]) {
-    return userRef(uid).snapshots();
+  Stream<UserProfileModel?> watchUserProfile([String? uid]) {
+    return userRef(uid).snapshots().map(
+      (snapshot) =>
+          snapshot.exists ? UserProfileModel.fromFirestore(snapshot) : null,
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -164,9 +175,9 @@ class FirestoreDatabase {
 
   /// Adds a debt, calculates its remaining amount, updates the dashboard
   /// summary totals, and logs an entry in the activity feed atomically.
-  Future<String> addDebt(Map<String, dynamic> debt) async {
-    final totalAmount = (debt['totalAmount'] as num).toDouble();
-    final paidAmount = (debt['paidAmount'] as num?)?.toDouble() ?? 0.0;
+  Future<String> addDebt(DebtModel debt) async {
+    final totalAmount = debt.totalAmount;
+    final paidAmount = debt.paidAmount;
     if (totalAmount <= 0) {
       throw ArgumentError('totalAmount must be greater than zero.');
     }
@@ -175,59 +186,27 @@ class FirestoreDatabase {
     }
 
     final remainingAmount = totalAmount - paidAmount;
-    final direction = debt['direction']?.toString() ?? 'lent';
-    final isLent = direction == 'lent';
-    final status = paidAmount == 0
-        ? (debt['status'] ?? 'pending')
-        : (paidAmount == totalAmount ? 'paid' : 'partial');
-
     final ref = _privateCollection('debts').doc();
-    final profileRef = userRef();
-    final activityRef = _privateCollection('activities').doc();
-
-    await _firestore.runTransaction((transaction) async {
-      final profileSnapshot = await transaction.get(profileRef);
-      final now = FieldValue.serverTimestamp();
-
-      transaction.set(ref, <String, dynamic>{
-        ...debt,
-        'debtId': ref.id,
-        'direction': direction,
-        'paidAmount': paidAmount,
-        'remainingAmount': remainingAmount,
-        'currency': debt['currency'] ?? 'PKR',
-        'status': status,
-        'createdAt': now,
-        'updatedAt': now,
-      });
-
-      if (remainingAmount > 0) {
-        _applySummaryDelta(
-          transaction,
-          profileSnapshot,
-          profileRef,
-          toReceiveDelta: isLent ? remainingAmount : 0,
-          toPayDelta: isLent ? 0 : remainingAmount,
-          netBalanceDelta: isLent ? remainingAmount : -remainingAmount,
-        );
-      }
-
-      transaction.set(activityRef, <String, dynamic>{
-        'activityId': activityRef.id,
-        'type': 'debt',
-        'title': debt['personName']?.toString() ?? 'Unknown',
-        'subtitle':
-            '${isLent ? 'Lent' : 'Borrowed'} • ${debt['title'] ?? 'Debt'}',
-        'amount': totalAmount,
-        'currency': debt['currency'] ?? 'PKR',
-        'status': status == 'paid'
-            ? 'Paid'
-            : (status == 'partial' ? 'Partial' : 'Pending'),
-        'referencePath': ref.path,
-        'createdAt': now,
-      });
-    });
-
+    final data = <String, dynamic>{
+      ...debt.toMap(),
+      'debtId': ref.id,
+      'remainingAmount': remainingAmount,
+      'createdAt': DateTime.now(),
+      'status': paidAmount == totalAmount
+          ? 'paid'
+          : paidAmount > 0
+          ? 'partial'
+          : debt.status,
+    };
+    final uid = requiredUid;
+    await DatabaseHelper.instance.enqueueWrite(
+      id: 'debt_${ref.id}',
+      uid: uid,
+      entity: 'debt',
+      documentId: ref.id,
+      payload: data,
+    );
+    await _trySyncQueuedWrites(uid);
     return ref.id;
   }
 
@@ -273,12 +252,23 @@ class FirestoreDatabase {
     });
   }
 
-  Stream<QuerySnapshot<Map<String, dynamic>>> watchDebts({String? direction}) {
+  Stream<List<DebtModel>> watchDebts({String? direction}) {
     Query<Map<String, dynamic>> query = _privateCollection('debts');
     if (direction != null) {
       query = query.where('direction', isEqualTo: direction);
     }
-    return query.orderBy('createdAt', descending: true).snapshots();
+    return _watchWithPending<DebtModel>(
+      snapshots: query.orderBy('createdAt', descending: true).snapshots(),
+      entity: 'debt',
+      matchesPending: (_) => true,
+      fromSnapshot: DebtModel.fromFirestore,
+      fromPending: (write) => DebtModel.fromMap(
+        write.payload,
+        id: write.documentId,
+        isPendingSync: true,
+      ),
+      idOf: (debt) => debt.debtId!,
+    );
   }
 
   /// Records a repayment atomically.
@@ -377,22 +367,21 @@ class FirestoreDatabase {
   // BORROWED / LENT ITEMS
   // ---------------------------------------------------------------------------
 
-  Future<String> addBorrowedItem(Map<String, dynamic> item) async {
+  Future<String> addBorrowedItem(BorrowedItemModel item) async {
     final ref = _privateCollection('borrowed_items').doc();
     final profileRef = userRef();
     final activityRef = _privateCollection('activities').doc();
-    final status = item['status']?.toString() ?? 'active';
-    final direction = item['direction']?.toString() ?? 'lent';
+    final status = item.status;
+    final direction = item.direction;
 
     await _firestore.runTransaction((transaction) async {
       final profileSnapshot = await transaction.get(profileRef);
       final now = FieldValue.serverTimestamp();
 
       transaction.set(ref, <String, dynamic>{
-        ...item,
+        ...item.toMap(),
         'itemId': ref.id,
         'direction': direction,
-        'quantity': item['quantity'] ?? 1,
         'status': status,
         'createdAt': now,
         'updatedAt': now,
@@ -413,9 +402,9 @@ class FirestoreDatabase {
       transaction.set(activityRef, <String, dynamic>{
         'activityId': activityRef.id,
         'type': 'borrowed_item',
-        'title': item['personName']?.toString() ?? 'Unknown',
+        'title': item.personName,
         'subtitle':
-            '${direction == 'lent' ? 'Lent item' : 'Borrowed item'} • ${item['itemName'] ?? 'Item'}',
+            '${direction == 'lent' ? 'Lent item' : 'Borrowed item'} • ${item.itemName}',
         'amount': null,
         'currency': 'PKR',
         'status': status == 'returned' ? 'Returned' : 'Active',
@@ -523,14 +512,18 @@ class FirestoreDatabase {
     });
   }
 
-  Stream<QuerySnapshot<Map<String, dynamic>>> watchBorrowedItems({
-    String? direction,
-  }) {
+  Stream<List<BorrowedItemModel>> watchBorrowedItems({String? direction}) {
     Query<Map<String, dynamic>> query = _privateCollection('borrowed_items');
     if (direction != null) {
       query = query.where('direction', isEqualTo: direction);
     }
-    return query.orderBy('createdAt', descending: true).snapshots();
+    return query
+        .orderBy('createdAt', descending: true)
+        .snapshots()
+        .map(
+          (snapshot) =>
+              snapshot.docs.map(BorrowedItemModel.fromFirestore).toList(),
+        );
   }
 
   // ---------------------------------------------------------------------------
@@ -591,87 +584,276 @@ class FirestoreDatabase {
   // ---------------------------------------------------------------------------
 
   /// Creates a top-level group.
-  Future<String> createGroup(Map<String, dynamic> group) async {
+  Future<String> createGroup(GroupModel group) async {
     final now = FieldValue.serverTimestamp();
     final ref = _firestore.collection('groups').doc();
-    await ref.set(<String, dynamic>{
-      ...group,
-      'groupId': ref.id,
-      'createdByUid': group['createdByUid'] ?? requiredUid,
-      'currency': group['currency'] ?? 'PKR',
-      'memberCount': group['memberCount'] ?? 0,
-      'totalExpensesAmount': group['totalExpensesAmount'] ?? 0,
-      'expensesCount': group['expensesCount'] ?? 0,
-      'createdAt': now,
-      'updatedAt': now,
+    final uid = requiredUid;
+    final memberRef = ref.collection('members').doc();
+    await _firestore.runTransaction((transaction) async {
+      transaction.set(ref, <String, dynamic>{
+        ...group.toMap(),
+        'groupId': ref.id,
+        'createdByUid': uid,
+        'memberUids': <String>[uid],
+        'memberCount': 1,
+        'totalExpensesAmount': 0,
+        'expensesCount': 0,
+        'createdAt': now,
+        'updatedAt': now,
+      });
+      transaction.set(memberRef, <String, dynamic>{
+        'memberId': memberRef.id,
+        'name': FirebaseAuth.instance.currentUser?.displayName ?? 'Me',
+        'linkedUid': uid,
+        'nameLower': (FirebaseAuth.instance.currentUser?.displayName ?? 'Me')
+            .trim()
+            .toLowerCase(),
+        'totalPaid': 0,
+        'totalOwedShare': 0,
+        'netBalance': 0,
+        'addedAt': now,
+      });
     });
     return ref.id;
   }
 
-  Stream<QuerySnapshot<Map<String, dynamic>>> watchMyGroups() {
+  Stream<List<GroupModel>> watchMyGroups() {
     return _firestore
         .collection('groups')
         .where('memberUids', arrayContains: requiredUid)
         .orderBy('updatedAt', descending: true)
-        .snapshots();
+        .snapshots()
+        .map(
+          (snapshot) => snapshot.docs.map(GroupModel.fromFirestore).toList(),
+        );
   }
 
   /// Adds a member to groups/{groupId}/members.
-  Future<String> addGroupMember(
-    String groupId,
-    Map<String, dynamic> member,
-  ) async {
+  Future<String> addGroupMember(String groupId, GroupMemberModel member) async {
     final now = FieldValue.serverTimestamp();
-    final ref = _firestore
+    final groupRef = _firestore.collection('groups').doc(groupId);
+    final ref = groupRef.collection('members').doc();
+    await _firestore.runTransaction((transaction) async {
+      final groupSnapshot = await transaction.get(groupRef);
+      if (!groupSnapshot.exists) {
+        throw StateError('Group $groupId no longer exists.');
+      }
+      transaction.set(ref, <String, dynamic>{
+        ...member.toMap(),
+        'memberId': ref.id,
+        'nameLower': member.name.trim().toLowerCase(),
+        'addedAt': now,
+      });
+      transaction.update(groupRef, <String, dynamic>{
+        'memberCount': FieldValue.increment(1),
+        'updatedAt': now,
+      });
+    });
+    return ref.id;
+  }
+
+  Stream<List<GroupMemberModel>> watchGroupMembers(String groupId) {
+    return _firestore
         .collection('groups')
         .doc(groupId)
         .collection('members')
-        .doc();
-    await ref.set(<String, dynamic>{
-      ...member,
-      'memberId': ref.id,
-      'nameLower': (member['name'] as String).trim().toLowerCase(),
-      'totalPaid': member['totalPaid'] ?? 0,
-      'totalOwedShare': member['totalOwedShare'] ?? 0,
-      'netBalance': member['netBalance'] ?? 0,
-      'addedAt': now,
+        .orderBy('nameLower')
+        .snapshots()
+        .map(
+          (snapshot) =>
+              snapshot.docs.map(GroupMemberModel.fromFirestore).toList(),
+        );
+  }
+
+  Future<void> deleteGroupMember(String groupId, String memberId) async {
+    final groupRef = _firestore.collection('groups').doc(groupId);
+    final memberRef = groupRef.collection('members').doc(memberId);
+    await _firestore.runTransaction((transaction) async {
+      final groupSnapshot = await transaction.get(groupRef);
+      final memberSnapshot = await transaction.get(memberRef);
+      if (!groupSnapshot.exists || !memberSnapshot.exists) return;
+      transaction.delete(memberRef);
+      transaction.update(groupRef, <String, dynamic>{
+        'memberCount': FieldValue.increment(-1),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
     });
-    return ref.id;
   }
 
   /// Adds a shared expense. The caller supplies the already-calculated
   /// participant shares (equal, exact, or percentage).
-  Future<String> addGroupExpense(
-    String groupId,
-    Map<String, dynamic> expense,
-  ) async {
-    final now = FieldValue.serverTimestamp();
+  Future<String> addGroupExpense(String groupId, ExpenseModel expense) async {
     final ref = _firestore
         .collection('groups')
         .doc(groupId)
         .collection('expenses')
         .doc();
-    await ref.set(<String, dynamic>{
-      ...expense,
-      'expenseId': ref.id,
-      'currency': expense['currency'] ?? 'PKR',
-      'status': expense['status'] ?? 'pending',
-      'createdByUid': expense['createdByUid'] ?? requiredUid,
-      'createdAt': now,
-      'updatedAt': now,
-    });
+    final uid = requiredUid;
+    await DatabaseHelper.instance.enqueueWrite(
+      id: 'group_expense_${ref.id}',
+      uid: uid,
+      entity: 'group_expense',
+      documentId: ref.id,
+      payload: <String, dynamic>{
+        ...expense.toMap(),
+        'expenseId': ref.id,
+        'groupId': groupId,
+        'createdByUid': uid,
+        'createdAt': DateTime.now(),
+      },
+    );
+    await _trySyncQueuedWrites(uid);
     return ref.id;
   }
 
-  Stream<QuerySnapshot<Map<String, dynamic>>> watchGroupExpenses(
-    String groupId,
-  ) {
-    return _firestore
-        .collection('groups')
-        .doc(groupId)
-        .collection('expenses')
-        .orderBy('date', descending: true)
-        .snapshots();
+  Future<void> syncPendingWrites() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    final writes = await DatabaseHelper.instance.getPendingWrites(uid: uid);
+    for (final write in writes) {
+      try {
+        await _syncPendingWrite(write);
+        await DatabaseHelper.instance.removePendingWrite(write.id);
+      } on FirebaseException catch (error) {
+        await DatabaseHelper.instance.recordPendingWriteFailure(
+          write.id,
+          '${error.code}: ${error.message ?? error.toString()}',
+        );
+        developer.log(
+          'Queued ${write.entity} write ${write.documentId} could not sync: $error',
+          name: 'HisabMate.sync',
+        );
+        break;
+      } on StateError catch (error) {
+        await DatabaseHelper.instance.recordPendingWriteFailure(
+          write.id,
+          error.message,
+        );
+        developer.log(
+          'Queued ${write.entity} write ${write.documentId} is invalid: $error',
+          name: 'HisabMate.sync',
+        );
+      }
+    }
+  }
+
+  Future<bool> isPendingWrite(String operationId) {
+    return DatabaseHelper.instance.hasPendingWrite(
+      operationId,
+      uid: requiredUid,
+    );
+  }
+
+  Future<void> _trySyncQueuedWrites(String uid) async {
+    if (FirebaseAuth.instance.currentUser?.uid == uid) {
+      await syncPendingWrites();
+    }
+  }
+
+  Future<void> _syncPendingWrite(PendingWrite write) async {
+    if (write.entity == 'debt') {
+      final profileRef = userRef(write.uid);
+      final debtRef = profileRef.collection('debts').doc(write.documentId);
+      final activityRef = profileRef
+          .collection('activities')
+          .doc('created_${write.documentId}');
+      final data = Map<String, dynamic>.from(write.payload);
+      _restoreDateFields(data, const <String>['issuedDate', 'dueDate']);
+      final total = (data['totalAmount'] as num).toDouble();
+      final paid = (data['paidAmount'] as num?)?.toDouble() ?? 0;
+      final remaining = total - paid;
+      final isLent = data['direction'] == 'lent';
+
+      await _firestore.runTransaction((transaction) async {
+        final profileSnapshot = await transaction.get(profileRef);
+        final debtSnapshot = await transaction.get(debtRef);
+        if (debtSnapshot.exists) return;
+        final now = FieldValue.serverTimestamp();
+        transaction.set(debtRef, <String, dynamic>{
+          ...data,
+          'createdAt': now,
+          'updatedAt': now,
+        });
+        if (remaining > 0) {
+          _applySummaryDelta(
+            transaction,
+            profileSnapshot,
+            profileRef,
+            toReceiveDelta: isLent ? remaining : 0,
+            toPayDelta: isLent ? 0 : remaining,
+            netBalanceDelta: isLent ? remaining : -remaining,
+          );
+        }
+        transaction.set(activityRef, <String, dynamic>{
+          'activityId': activityRef.id,
+          'type': 'debt',
+          'title': data['personName'] ?? 'Unknown',
+          'subtitle': '${isLent ? 'Lent' : 'Borrowed'} • ${data['title']}',
+          'amount': total,
+          'currency': data['currency'] ?? 'PKR',
+          'status': switch (data['status'] as String? ?? 'pending') {
+            'paid' => 'Paid',
+            'partial' => 'Partial',
+            _ => 'Pending',
+          },
+          'referencePath': debtRef.path,
+          'createdAt': now,
+        });
+      });
+      return;
+    }
+
+    if (write.entity == 'group_expense') {
+      final groupId = write.payload['groupId'] as String;
+      final groupRef = _firestore.collection('groups').doc(groupId);
+      final expenseRef = groupRef.collection('expenses').doc(write.documentId);
+      final data = Map<String, dynamic>.from(write.payload)..remove('groupId');
+      _restoreDateFields(data, const <String>['date']);
+      await _firestore.runTransaction((transaction) async {
+        final groupSnapshot = await transaction.get(groupRef);
+        final expenseSnapshot = await transaction.get(expenseRef);
+        if (!groupSnapshot.exists) {
+          throw StateError('Group $groupId does not exist on Firestore.');
+        }
+        if (expenseSnapshot.exists) return;
+        final now = FieldValue.serverTimestamp();
+        transaction.set(expenseRef, <String, dynamic>{
+          ...data,
+          'createdAt': now,
+          'updatedAt': now,
+        });
+        transaction.update(groupRef, <String, dynamic>{
+          'totalExpensesAmount': FieldValue.increment(
+            (data['amount'] as num).toDouble(),
+          ),
+          'expensesCount': FieldValue.increment(1),
+          'updatedAt': now,
+        });
+      });
+      return;
+    }
+
+    throw StateError('Unsupported queued write: ${write.entity}.');
+  }
+
+  Stream<List<ExpenseModel>> watchGroupExpenses(String groupId) {
+    return _watchWithPending<ExpenseModel>(
+      snapshots: _firestore
+          .collection('groups')
+          .doc(groupId)
+          .collection('expenses')
+          .orderBy('date', descending: true)
+          .snapshots(),
+      entity: 'group_expense',
+      matchesPending: (write) => write.payload['groupId'] == groupId,
+      fromSnapshot: ExpenseModel.fromFirestore,
+      fromPending: (write) => ExpenseModel.fromMap(
+        write.payload,
+        id: write.documentId,
+        isPendingSync: true,
+      ),
+      idOf: (expense) => expense.expenseId!,
+    );
   }
 
   /// Records a settlement inside a group.
@@ -703,5 +885,73 @@ class FirestoreDatabase {
         .collection('settlements')
         .orderBy('settledAt', descending: true)
         .snapshots();
+  }
+
+  Stream<List<T>> _watchWithPending<T>({
+    required Stream<QuerySnapshot<Map<String, dynamic>>> snapshots,
+    required String entity,
+    required bool Function(PendingWrite) matchesPending,
+    required T Function(QueryDocumentSnapshot<Map<String, dynamic>>)
+    fromSnapshot,
+    required T Function(PendingWrite) fromPending,
+    required String Function(T) idOf,
+  }) {
+    return Stream<List<T>>.multi((controller) {
+      QuerySnapshot<Map<String, dynamic>>? latestSnapshot;
+      var isCancelled = false;
+
+      Future<void> emit() async {
+        try {
+          final currentUid = FirebaseAuth.instance.currentUser?.uid;
+          final pendingWrites = currentUid == null
+              ? <PendingWrite>[]
+              : await DatabaseHelper.instance.getPendingWrites(uid: currentUid);
+          final values = <String, T>{
+            if (latestSnapshot != null)
+              for (final doc in latestSnapshot!.docs)
+                idOf(fromSnapshot(doc)): fromSnapshot(doc),
+          };
+          final pendingValues = <T>[];
+          for (final write in pendingWrites) {
+            if (write.entity == entity && matchesPending(write)) {
+              if (!values.containsKey(write.documentId)) {
+                pendingValues.add(fromPending(write));
+              }
+            }
+          }
+          if (!isCancelled) {
+            controller.add(<T>[...pendingValues.reversed, ...values.values]);
+          }
+        } catch (error, stackTrace) {
+          if (!isCancelled) controller.addError(error, stackTrace);
+        }
+      }
+
+      final remoteSubscription = snapshots.listen((snapshot) {
+        latestSnapshot = snapshot;
+        emit();
+      }, onError: controller.addError);
+      final localSubscription = DatabaseHelper.instance.pendingWriteChanges
+          .listen((_) => emit(), onError: controller.addError);
+      emit();
+      controller.onCancel = () async {
+        isCancelled = true;
+        await remoteSubscription.cancel();
+        await localSubscription.cancel();
+      };
+    });
+  }
+
+  void _restoreDateFields(Map<String, dynamic> data, Iterable<String> fields) {
+    for (final field in fields) {
+      final value = data[field];
+      if (value is String) {
+        final date = DateTime.tryParse(value);
+        if (date == null) {
+          throw StateError('Queued date field "$field" is invalid.');
+        }
+        data[field] = date;
+      }
+    }
   }
 }

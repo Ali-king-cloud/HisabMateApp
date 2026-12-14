@@ -31,6 +31,11 @@ screens.
 - Logout signs out from Firebase and returns to the onboarding screen. Firebase
   handles persisting and clearing its local authentication session.
 
+Debt records and shared-group expenses are first written to the SQLite
+`pending_writes` outbox. The app applies them to Firestore in transactions,
+retries when connectivity returns, and keeps queued records visible in the live
+lists until they sync. Queue entries are scoped to the signed-in Firebase UID.
+
 Before testing, enable **Email/Password** in Firebase Console under
 **Authentication → Sign-in method**. Configure the project's email templates
 and make sure Firestore rules allow authenticated users to save their own

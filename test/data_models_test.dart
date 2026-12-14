@@ -1,0 +1,71 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hisabmateapp/models/borrowed_item_model.dart';
+import 'package:hisabmateapp/models/debt_model.dart';
+import 'package:hisabmateapp/models/expense_model.dart';
+import 'package:hisabmateapp/models/member_split_model.dart';
+import 'package:hisabmateapp/models/user_profile_model.dart';
+
+void main() {
+  test('DebtModel restores date fields saved in the SQLite outbox', () {
+    final debt = DebtModel.fromMap(<String, dynamic>{
+      'direction': 'lent',
+      'personName': 'Sara',
+      'title': 'Rent',
+      'totalAmount': 2500,
+      'paidAmount': 500,
+      'issuedDate': '2026-12-01T10:00:00.000Z',
+      'dueDate': '2026-12-15T10:00:00.000Z',
+    });
+
+    expect(debt.remainingAmount, 2000);
+    expect(debt.issuedDate, DateTime.utc(2026, 12, 1, 10));
+    expect(debt.dueDate, DateTime.utc(2026, 12, 15, 10));
+  });
+
+  test('BorrowedItemModel reads typed dates and defaults', () {
+    final item = BorrowedItemModel.fromMap(<String, dynamic>{
+      'itemName': 'Projector',
+      'personName': 'Ali',
+      'direction': 'lent',
+      'borrowedDate': '2026-12-01T00:00:00.000Z',
+    });
+
+    expect(item.itemName, 'Projector');
+    expect(item.quantity, 1);
+    expect(item.borrowedDate, DateTime.utc(2026, 12, 1));
+  });
+
+  test(
+    'ExpenseModel restores typed participant splits from persisted data',
+    () {
+      final expense = ExpenseModel.fromMap(<String, dynamic>{
+        'title': 'Dinner',
+        'amount': 90,
+        'payerName': 'Sara',
+        'date': '2026-12-01T00:00:00.000Z',
+        'participants': <Map<String, dynamic>>[
+          <String, dynamic>{'memberId': 'ali', 'name': 'Ali', 'share': 45},
+          <String, dynamic>{'memberId': 'sara', 'name': 'Sara', 'share': 45},
+        ],
+      });
+
+      expect(expense.date, DateTime.utc(2026, 12, 1));
+      expect(expense.participants, hasLength(2));
+      expect(expense.participants.first, isA<MemberSplitModel>());
+      expect(expense.participants.first.share, 45);
+    },
+  );
+
+  test('partial profile updates do not overwrite stored summaries', () {
+    final update = UserProfileModel(
+      uid: 'user-id',
+      displayName: 'Sara',
+      authProviders: const <String>['password'],
+    ).toMap();
+
+    expect(update, containsPair('displayName', 'Sara'));
+    expect(update.containsKey('summary'), isFalse);
+    expect(update.containsKey('notificationPrefs'), isFalse);
+    expect(update.containsKey('fcmTokens'), isFalse);
+  });
+}

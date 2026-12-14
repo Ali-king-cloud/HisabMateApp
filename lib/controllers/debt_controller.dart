@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:get/get.dart';
 
 import '../database/firestore_database.dart';
+import '../models/debt_model.dart';
 
 class DebtController extends GetxController {
   DebtController({FirestoreDatabase? database})
@@ -9,8 +10,12 @@ class DebtController extends GetxController {
 
   final FirestoreDatabase _database;
 
-  Future<String> addDebt(Map<String, dynamic> debt) {
+  Future<String> addDebt(DebtModel debt) {
     return _database.addDebt(debt);
+  }
+
+  Future<bool> isPendingSync(String debtId) {
+    return _database.isPendingWrite('debt_$debtId');
   }
 
   Future<void> recordRepayment({
@@ -33,7 +38,7 @@ class DebtController extends GetxController {
     return _database.deleteDebt(debtId);
   }
 
-  Stream<QuerySnapshot<Map<String, dynamic>>> watchDebts({String? direction}) {
+  Stream<List<DebtModel>> watchDebts({String? direction}) {
     return _database.watchDebts(direction: direction);
   }
 

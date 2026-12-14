@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../controllers/shared_expenses_controller.dart';
+import '../models/expense_model.dart';
+import '../models/group_member_model.dart';
 
 class AddExpenseScreen extends StatefulWidget {
-  final List<String> availableMembers;
+  final List<GroupMemberModel> availableMembers;
   final SharedExpensesController controller;
 
   const AddExpenseScreen({
@@ -22,16 +24,16 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
   final titleController = TextEditingController();
   final amountController = TextEditingController();
 
-  String? selectedPayer;
+  String? selectedPayerId;
 
-  final Set<String> selectedMembers = {};
+  final Set<String> selectedMembers = <String>{};
 
   @override
   void initState() {
     super.initState();
 
     if (widget.availableMembers.isNotEmpty) {
-      selectedPayer = widget.availableMembers.first;
+      selectedPayerId = widget.availableMembers.first.memberId;
     }
   }
 
@@ -64,7 +66,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
       return;
     }
 
-    if (selectedPayer == null) {
+    if (selectedPayerId == null) {
       showMessage('Please select who paid');
       return;
     }
@@ -74,15 +76,28 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
       return;
     }
 
+    GroupMemberModel? payer;
+    for (final member in widget.availableMembers) {
+      if (member.memberId == selectedPayerId) {
+        payer = member;
+        break;
+      }
+    }
+    if (payer == null) {
+      showMessage('Please select who paid');
+      return;
+    }
+
     final expenseData = widget.controller.createExpense(
       title: title,
       amount: amount,
-      payer: selectedPayer!,
-      participants: selectedMembers,
+      payer: payer,
+      participants: widget.availableMembers
+          .where((member) => selectedMembers.contains(member.memberId))
+          .toList(),
     );
 
-    // Send expense data back to Shared Expenses screen.
-    Navigator.pop(context, expenseData);
+    Navigator.pop<ExpenseModel>(context, expenseData);
   }
 
   @override
@@ -157,18 +172,18 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
             const SizedBox(height: 7),
 
             DropdownButtonFormField<String>(
-              initialValue: selectedPayer,
+              initialValue: selectedPayerId,
               isExpanded: true,
               decoration: inputDecoration('Select who paid'),
               items: widget.availableMembers.map((member) {
                 return DropdownMenuItem<String>(
-                  value: member,
-                  child: Text(member),
+                  value: member.memberId,
+                  child: Text(member.name),
                 );
               }).toList(),
               onChanged: (value) {
                 setState(() {
-                  selectedPayer = value;
+                  selectedPayerId = value;
                 });
               },
             ),
@@ -191,7 +206,8 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
 
             // Members received from Shared Expenses screen.
             ...widget.availableMembers.map((member) {
-              final isSelected = selectedMembers.contains(member);
+              final memberId = member.memberId!;
+              final isSelected = selectedMembers.contains(memberId);
 
               return Container(
                 margin: const EdgeInsets.only(bottom: 8),
@@ -203,18 +219,21 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
                   activeColor: green,
                   value: isSelected,
                   controlAffinity: ListTileControlAffinity.leading,
-                  title: Text(member, style: const TextStyle(fontSize: 14)),
+                  title: Text(
+                    member.name,
+                    style: const TextStyle(fontSize: 14),
+                  ),
                   secondary: CircleAvatar(
                     radius: 16,
-                    backgroundColor: green.withOpacity(0.1),
+                    backgroundColor: green.withValues(alpha: 0.1),
                     child: const Icon(Icons.person, size: 19, color: green),
                   ),
                   onChanged: (value) {
                     setState(() {
                       if (value == true) {
-                        selectedMembers.add(member);
+                        selectedMembers.add(memberId);
                       } else {
-                        selectedMembers.remove(member);
+                        selectedMembers.remove(memberId);
                       }
                     });
                   },
@@ -229,7 +248,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
               width: double.infinity,
               padding: const EdgeInsets.all(15),
               decoration: BoxDecoration(
-                color: green.withOpacity(0.08),
+                color: green.withValues(alpha: 0.08),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Column(
