@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:get/get.dart';
 
 import '../database/firestore_database.dart';
+import '../models/user_profile_model.dart';
 
 class DashboardController extends GetxController {
   DashboardController({FirestoreDatabase? database})
@@ -9,7 +10,7 @@ class DashboardController extends GetxController {
 
   final FirestoreDatabase _database;
 
-  Stream<DocumentSnapshot<Map<String, dynamic>>> watchUserProfile(String uid) {
+  Stream<UserProfileModel?> watchUserProfile(String uid) {
     return _database.watchUserProfile(uid);
   }
 

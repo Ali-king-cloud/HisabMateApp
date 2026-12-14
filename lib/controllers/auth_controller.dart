@@ -1,9 +1,9 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:get/get.dart';
 
 import '../database/firestore_database.dart';
 import '../models/auth_model.dart';
 import '../models/google_auth_model.dart';
+import '../models/user_profile_model.dart';
 
 class AuthController extends GetxController {
   final AuthModel _authModel;
@@ -39,28 +39,25 @@ class AuthController extends GetxController {
       }
 
       try {
-        await _database.saveUserProfile(<String, dynamic>{
-          'uid': user.uid,
-          'displayName': fullName,
-          'email': user.email ?? email,
-          'photoUrl': user.photoURL,
-          'phoneNumber': user.phoneNumber,
-          'authProviders': <String>['password'],
-          'defaultCurrency': 'PKR',
-          'summary': <String, dynamic>{
-            'toReceive': 0,
-            'toPay': 0,
-            'netBalance': 0,
-            'activeBorrowedItemsCount': 0,
-          },
-          'notificationPrefs': <String, dynamic>{
-            'debtReminders': true,
-            'itemReturnReminders': true,
-            'expenseAlerts': true,
-          },
-          'fcmTokens': <String>[],
-          'createdAt': FieldValue.serverTimestamp(),
-        });
+        await _database.saveUserProfile(
+          UserProfileModel(
+            uid: user.uid,
+            displayName: fullName,
+            email: user.email ?? email,
+            photoUrl: user.photoURL,
+            phoneNumber: user.phoneNumber,
+            authProviders: const <String>['password'],
+            defaultCurrency: 'PKR',
+            summary: const UserSummaryModel(),
+            notificationPrefs: const <String, bool>{
+              'debtReminders': true,
+              'itemReturnReminders': true,
+              'expenseAlerts': true,
+            },
+            fcmTokens: const <String>[],
+            createdAt: DateTime.now(),
+          ),
+        );
       } finally {
         await _authModel.signOut();
       }
@@ -97,15 +94,18 @@ class AuthController extends GetxController {
         return false;
       }
 
-      await _database.saveUserProfile(<String, dynamic>{
-        'uid': refreshedUser.uid,
-        'displayName': refreshedUser.displayName ?? '',
-        'email': refreshedUser.email ?? email,
-        'photoUrl': refreshedUser.photoURL,
-        'authProviders': refreshedUser.providerData
-            .map((provider) => provider.providerId)
-            .toList(),
-      });
+      await _database.saveUserProfile(
+        UserProfileModel(
+          uid: refreshedUser.uid,
+          displayName: refreshedUser.displayName ?? '',
+          email: refreshedUser.email ?? email,
+          photoUrl: refreshedUser.photoURL,
+          phoneNumber: refreshedUser.phoneNumber,
+          authProviders: refreshedUser.providerData
+              .map((provider) => provider.providerId)
+              .toList(),
+        ),
+      );
 
       return true;
     } finally {
@@ -130,15 +130,18 @@ class AuthController extends GetxController {
         return false;
       }
 
-      await _database.saveUserProfile(<String, dynamic>{
-        'uid': user.uid,
-        'displayName': user.displayName ?? '',
-        'email': user.email,
-        'photoUrl': user.photoURL,
-        'authProviders': user.providerData
-            .map((provider) => provider.providerId)
-            .toList(),
-      });
+      await _database.saveUserProfile(
+        UserProfileModel(
+          uid: user.uid,
+          displayName: user.displayName ?? '',
+          email: user.email,
+          photoUrl: user.photoURL,
+          phoneNumber: user.phoneNumber,
+          authProviders: user.providerData
+              .map((provider) => provider.providerId)
+              .toList(),
+        ),
+      );
       return true;
     } finally {
       isLoading.value = false;

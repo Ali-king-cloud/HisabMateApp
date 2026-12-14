@@ -1,7 +1,7 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:get/get.dart';
 
 import '../database/firestore_database.dart';
+import '../models/borrowed_item_model.dart';
 
 class BorrowedItemsController extends GetxController {
   BorrowedItemsController({FirestoreDatabase? database})
@@ -9,7 +9,7 @@ class BorrowedItemsController extends GetxController {
 
   final FirestoreDatabase _database;
 
-  Future<String> addBorrowedItem(Map<String, dynamic> item) {
+  Future<String> addBorrowedItem(BorrowedItemModel item) {
     return _database.addBorrowedItem(item);
   }
 
@@ -21,9 +21,7 @@ class BorrowedItemsController extends GetxController {
     return _database.deleteBorrowedItem(itemId);
   }
 
-  Stream<QuerySnapshot<Map<String, dynamic>>> watchBorrowedItems({
-    String? direction,
-  }) {
+  Stream<List<BorrowedItemModel>> watchBorrowedItems({String? direction}) {
     return _database.watchBorrowedItems(direction: direction);
   }
 }

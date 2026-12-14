@@ -1,9 +1,9 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../controllers/borrowed_items_controller.dart';
+import '../models/borrowed_item_model.dart';
 
 /// Tracks physical items lent out or borrowed, expected return dates,
 /// overdue alerts, and provides a one-click "Wapis Mil Gayi" / Return action.
@@ -42,12 +42,6 @@ class _BorrowedItemsScreenState extends State<BorrowedItemsScreen> {
     super.dispose();
   }
 
-  DateTime? _readTimestamp(dynamic value) {
-    if (value is Timestamp) return value.toDate();
-    if (value is DateTime) return value;
-    return null;
-  }
-
   String _formatDate(DateTime date) {
     const months = [
       'Jan',
@@ -66,9 +60,9 @@ class _BorrowedItemsScreenState extends State<BorrowedItemsScreen> {
     return '${date.day.toString().padLeft(2, '0')} ${months[date.month - 1]} ${date.year}';
   }
 
-  bool _isOverdue(Map<String, dynamic> item) {
-    if (item['status'] == 'returned') return false;
-    final expectedReturn = _readTimestamp(item['expectedReturnDate']);
+  bool _isOverdue(BorrowedItemModel item) {
+    if (item.status == 'returned') return false;
+    final expectedReturn = item.expectedReturnDate;
     if (expectedReturn == null) return false;
     final now = DateTime.now();
     final todayStart = DateTime(now.year, now.month, now.day);
@@ -80,8 +74,8 @@ class _BorrowedItemsScreenState extends State<BorrowedItemsScreen> {
     return returnDay.isBefore(todayStart);
   }
 
-  String _effectiveStatus(Map<String, dynamic> item) {
-    if (item['status'] == 'returned') return 'Returned';
+  String _effectiveStatus(BorrowedItemModel item) {
+    if (item.status == 'returned') return 'Returned';
     if (_isOverdue(item)) return 'Overdue';
     return 'Active';
   }
@@ -132,12 +126,12 @@ class _BorrowedItemsScreenState extends State<BorrowedItemsScreen> {
 
   Future<void> _handleOneClickReturn(
     String itemId,
-    Map<String, dynamic> item,
+    BorrowedItemModel item,
   ) async {
     setState(() => _returningIds.add(itemId));
     try {
       await _borrowedItemsController.markItemReturned(itemId);
-      final itemName = item['itemName']?.toString() ?? 'Item';
+      final itemName = item.itemName;
       _showSnackBar('$itemName marked as returned (Wapis Mil Gayi)');
     } catch (e) {
       _showSnackBar('Failed to mark returned: $e', backgroundColor: red);
@@ -521,37 +515,35 @@ class _BorrowedItemsScreenState extends State<BorrowedItemsScreen> {
                                   setModalState(() => isSaving = true);
                                   try {
                                     await _borrowedItemsController
-                                        .addBorrowedItem(<String, dynamic>{
-                                          'itemName': itemNameController.text
-                                              .trim(),
-                                          'category': category,
-                                          'direction': direction,
-                                          'personName': personNameController
-                                              .text
-                                              .trim(),
-                                          'personContact':
-                                              contactController.text
-                                                  .trim()
-                                                  .isEmpty
-                                              ? null
-                                              : contactController.text.trim(),
-                                          'quantity': quantity,
-                                          'conditionNotes':
-                                              notesController.text
-                                                  .trim()
-                                                  .isEmpty
-                                              ? null
-                                              : notesController.text.trim(),
-                                          'borrowedDate': Timestamp.now(),
-                                          'expectedReturnDate':
-                                              expectedReturnDate != null
-                                              ? Timestamp.fromDate(
-                                                  expectedReturnDate!,
-                                                )
-                                              : null,
-                                          'reminderEnabled':
-                                              expectedReturnDate != null,
-                                        });
+                                        .addBorrowedItem(
+                                          BorrowedItemModel(
+                                            itemName: itemNameController.text
+                                                .trim(),
+                                            category: category,
+                                            direction: direction,
+                                            personName: personNameController
+                                                .text
+                                                .trim(),
+                                            personContact:
+                                                contactController.text
+                                                    .trim()
+                                                    .isEmpty
+                                                ? null
+                                                : contactController.text.trim(),
+                                            quantity: quantity,
+                                            conditionNotes:
+                                                notesController.text
+                                                    .trim()
+                                                    .isEmpty
+                                                ? null
+                                                : notesController.text.trim(),
+                                            borrowedDate: DateTime.now(),
+                                            expectedReturnDate:
+                                                expectedReturnDate,
+                                            reminderEnabled:
+                                                expectedReturnDate != null,
+                                          ),
+                                        );
                                     if (!sheetContext.mounted) return;
                                     Navigator.pop(sheetContext);
                                     _showSnackBar('Item added');
@@ -627,7 +619,7 @@ class _BorrowedItemsScreenState extends State<BorrowedItemsScreen> {
           ? const Center(
               child: Text('Please sign in to manage borrowed items.'),
             )
-          : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          : StreamBuilder<List<BorrowedItemModel>>(
               stream: _borrowedItemsController.watchBorrowedItems(),
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
@@ -649,33 +641,30 @@ class _BorrowedItemsScreenState extends State<BorrowedItemsScreen> {
                   );
                 }
 
-                final allDocs = snapshot.data?.docs ?? [];
+                final allDocs = snapshot.data ?? <BorrowedItemModel>[];
                 int activeLent = 0;
                 int activeBorrowed = 0;
                 int overdueCount = 0;
 
-                for (final doc in allDocs) {
-                  final data = doc.data();
-                  if (data['status'] != 'returned') {
-                    if (data['direction'] == 'lent') {
+                for (final item in allDocs) {
+                  if (item.status != 'returned') {
+                    if (item.direction == 'lent') {
                       activeLent++;
                     } else {
                       activeBorrowed++;
                     }
-                    if (_isOverdue(data)) {
+                    if (_isOverdue(item)) {
                       overdueCount++;
                     }
                   }
                 }
 
-                final filteredDocs = allDocs.where((doc) {
-                  final data = doc.data();
-                  final status = _effectiveStatus(data);
+                final filteredDocs = allDocs.where((item) {
+                  final status = _effectiveStatus(item);
                   final matchesFilter = switch (_selectedFilter) {
-                    'lent' =>
-                      data['direction'] == 'lent' && status != 'Returned',
+                    'lent' => item.direction == 'lent' && status != 'Returned',
                     'borrowed' =>
-                      data['direction'] == 'borrowed' && status != 'Returned',
+                      item.direction == 'borrowed' && status != 'Returned',
                     'overdue' => status == 'Overdue',
                     'returned' => status == 'Returned',
                     _ => true,
@@ -683,10 +672,8 @@ class _BorrowedItemsScreenState extends State<BorrowedItemsScreen> {
                   if (!matchesFilter) return false;
 
                   if (_searchQuery.isEmpty) return true;
-                  final itemName =
-                      data['itemName']?.toString().toLowerCase() ?? '';
-                  final person =
-                      data['personName']?.toString().toLowerCase() ?? '';
+                  final itemName = item.itemName.toLowerCase();
+                  final person = item.personName.toLowerCase();
                   return itemName.contains(_searchQuery) ||
                       person.contains(_searchQuery);
                 }).toList();
@@ -790,7 +777,7 @@ class _BorrowedItemsScreenState extends State<BorrowedItemsScreen> {
                               itemCount: filteredDocs.length,
                               itemBuilder: (context, index) {
                                 final doc = filteredDocs[index];
-                                return _itemCard(doc.id, doc.data());
+                                return _itemCard(doc.itemId!, doc);
                               },
                             ),
                     ),
@@ -860,17 +847,17 @@ class _BorrowedItemsScreenState extends State<BorrowedItemsScreen> {
     );
   }
 
-  Widget _itemCard(String itemId, Map<String, dynamic> item) {
-    final isLent = item['direction'] == 'lent';
+  Widget _itemCard(String itemId, BorrowedItemModel item) {
+    final isLent = item.direction == 'lent';
     final accentColor = isLent ? green : indigo;
-    final itemName = item['itemName']?.toString() ?? 'Item';
-    final personName = item['personName']?.toString() ?? 'Unknown';
-    final category = item['category']?.toString() ?? 'other';
-    final quantity = (item['quantity'] as num?)?.toInt() ?? 1;
-    final notes = item['conditionNotes']?.toString();
-    final borrowedDate = _readTimestamp(item['borrowedDate']);
-    final expectedReturnDate = _readTimestamp(item['expectedReturnDate']);
-    final returnedDate = _readTimestamp(item['returnedDate']);
+    final itemName = item.itemName;
+    final personName = item.personName;
+    final category = item.category ?? 'other';
+    final quantity = item.quantity;
+    final notes = item.conditionNotes;
+    final borrowedDate = item.borrowedDate;
+    final expectedReturnDate = item.expectedReturnDate;
+    final returnedDate = item.returnedDate;
     final status = _effectiveStatus(item);
     final statusColor = _statusColor(status);
     final isReturned = status == 'Returned';

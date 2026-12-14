@@ -5,6 +5,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../controllers/auth_controller.dart';
 import '../controllers/dashboard_controller.dart';
+import '../models/user_profile_model.dart';
+import '../widgets/activity_card.dart';
+import '../widgets/summary_card.dart';
 import 'borrowed_items_screen.dart';
 import 'debt_tracking_screen.dart';
 import 'shared_expenses_screen.dart';
@@ -15,8 +18,8 @@ class HomeScreen extends StatelessWidget {
   static const green = Color(0xFF079F78);
   static const red = Color(0xFFE94349);
 
-  String _resolveGreetingName(User? user, Map<String, dynamic>? profile) {
-    final profileName = profile?['displayName']?.toString().trim() ?? '';
+  String _resolveGreetingName(User? user, UserProfileModel? profile) {
+    final profileName = profile?.displayName.trim() ?? '';
     if (profileName.isNotEmpty) {
       return profileName;
     }
@@ -69,16 +72,15 @@ class HomeScreen extends StatelessWidget {
 
     return Scaffold(
       body: SafeArea(
-        child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+        child: StreamBuilder<UserProfileModel?>(
           stream: user != null
               ? dashboardController.watchUserProfile(user.uid)
               : null,
           builder: (context, profileSnapshot) {
-            final profile = profileSnapshot.data?.data();
-            final summary = profile?['summary'] as Map<String, dynamic>?;
-            final currency = profile?['defaultCurrency']?.toString() ?? 'PKR';
-            final toReceive = (summary?['toReceive'] as num?) ?? 0;
-            final toPay = (summary?['toPay'] as num?) ?? 0;
+            final profile = profileSnapshot.data;
+            final currency = profile?.defaultCurrency ?? 'PKR';
+            final toReceive = profile?.summary?.toReceive ?? 0;
+            final toPay = profile?.summary?.toPay ?? 0;
             final greetingName = _resolveGreetingName(user, profile);
 
             return Column(
@@ -195,7 +197,12 @@ class HomeScreen extends StatelessWidget {
                   child: Row(
                     children: [
                       Expanded(
-                        child: GestureDetector(
+                        child: SummaryCard(
+                          title: 'To Receive',
+                          amount: _formatAmount(toReceive, currency: currency),
+                          label: 'Receivable',
+                          color: green,
+                          icon: Icons.arrow_upward,
                           onTap: () {
                             Navigator.push(
                               context,
@@ -206,18 +213,16 @@ class HomeScreen extends StatelessWidget {
                               ),
                             );
                           },
-                          child: summaryCard(
-                            'To Receive',
-                            _formatAmount(toReceive, currency: currency),
-                            'Receivable',
-                            green,
-                            Icons.arrow_upward,
-                          ),
                         ),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: GestureDetector(
+                        child: SummaryCard(
+                          title: 'To Pay',
+                          amount: _formatAmount(toPay, currency: currency),
+                          label: 'Payable',
+                          color: red,
+                          icon: Icons.arrow_downward,
                           onTap: () {
                             Navigator.push(
                               context,
@@ -228,13 +233,6 @@ class HomeScreen extends StatelessWidget {
                               ),
                             );
                           },
-                          child: summaryCard(
-                            'To Pay',
-                            _formatAmount(toPay, currency: currency),
-                            'Payable',
-                            red,
-                            Icons.arrow_downward,
-                          ),
                         ),
                       ),
                     ],
@@ -377,17 +375,17 @@ class HomeScreen extends StatelessWidget {
                                 final status =
                                     data['status']?.toString() ?? 'Pending';
 
-                                return activityCard(
-                                  title,
-                                  subtitle,
-                                  amount != null
+                                return ActivityCard(
+                                  name: title,
+                                  subtitle: subtitle,
+                                  amount: amount != null
                                       ? _formatAmount(
                                           amount,
                                           currency: itemCurrency,
                                         )
                                       : 'Item',
-                                  status,
-                                  _statusColor(status),
+                                  status: status,
+                                  color: _statusColor(status),
                                 );
                               },
                             );
@@ -513,63 +511,6 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
-  // Summary Card
-  static Widget summaryCard(
-    String title,
-    String amount,
-    String label,
-    Color color,
-    IconData icon,
-  ) {
-    return Container(
-      height: 125,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.circular(13),
-        boxShadow: [
-          BoxShadow(
-            color: color.withValues(alpha: 0.25),
-            blurRadius: 8,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                label,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              Icon(icon, color: Colors.white, size: 18),
-            ],
-          ),
-          const Spacer(),
-          Text(
-            title,
-            style: const TextStyle(color: Colors.white, fontSize: 12),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            amount,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   // Navigation Icon
   static Widget navIcon(IconData icon, Color color) {
     return IconButton(
@@ -577,71 +518,4 @@ class HomeScreen extends StatelessWidget {
       icon: Icon(icon, color: color, size: 23),
     );
   }
-}
-
-// Activity Card
-Widget activityCard(
-  String name,
-  String subtitle,
-  String amount,
-  String status,
-  Color color,
-) {
-  return Container(
-    margin: const EdgeInsets.only(bottom: 10),
-    padding: const EdgeInsets.all(12),
-    decoration: BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(13),
-      boxShadow: [
-        BoxShadow(
-          color: Colors.black.withValues(alpha: 0.06),
-          blurRadius: 8,
-          offset: const Offset(0, 3),
-        ),
-      ],
-    ),
-    child: Row(
-      children: [
-        const CircleAvatar(
-          backgroundColor: Color(0xFFE9EAF5),
-          child: Icon(Icons.person, color: Color(0xFF292B65)),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
-              Text(
-                subtitle,
-                style: const TextStyle(fontSize: 11, color: Colors.black54),
-              ),
-            ],
-          ),
-        ),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Text(
-              amount,
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-            ),
-            const SizedBox(height: 5),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: color,
-                borderRadius: BorderRadius.circular(15),
-              ),
-              child: Text(
-                status,
-                style: const TextStyle(color: Colors.white, fontSize: 10),
-              ),
-            ),
-          ],
-        ),
-      ],
-    ),
-  );
 }
