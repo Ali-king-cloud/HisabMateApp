@@ -2,7 +2,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hisabmateapp/models/borrowed_item_model.dart';
 import 'package:hisabmateapp/models/debt_model.dart';
 import 'package:hisabmateapp/models/expense_model.dart';
+import 'package:hisabmateapp/models/friendship_model.dart';
 import 'package:hisabmateapp/models/member_split_model.dart';
+import 'package:hisabmateapp/models/user_directory_model.dart';
 import 'package:hisabmateapp/models/user_profile_model.dart';
 
 void main() {
@@ -67,5 +69,53 @@ void main() {
     expect(update.containsKey('summary'), isFalse);
     expect(update.containsKey('notificationPrefs'), isFalse);
     expect(update.containsKey('fcmTokens'), isFalse);
+  });
+
+  test('friendship IDs are stable and cannot represent self-friendship', () {
+    expect(
+      FriendshipModel.documentIdFor('user-a', 'user-b'),
+      FriendshipModel.documentIdFor('user-b', 'user-a'),
+    );
+    expect(
+      FriendshipModel.documentIdFor('a', 'bc'),
+      isNot(FriendshipModel.documentIdFor('ab', 'c')),
+    );
+    expect(
+      () => FriendshipModel.documentIdFor('user-a', 'user-a'),
+      throwsArgumentError,
+    );
+  });
+
+  test('directory model contains only the fields used for friend lookup', () {
+    final profile = UserDirectoryModel.fromMap(<String, dynamic>{
+      'uid': 'user-a',
+      'displayName': 'Sara Ali',
+      'nameLower': 'sara ali',
+      'photoUrl': 'https://example.invalid/avatar.png',
+    });
+
+    expect(profile.displayName, 'Sara Ali');
+    expect(profile.nameLower, 'sara ali');
+    expect(
+      profile.toMap().keys,
+      unorderedEquals(['uid', 'displayName', 'nameLower', 'photoUrl']),
+    );
+    expect(profile.toMap(), isNot(contains('email')));
+  });
+
+  test('friendship only reveals the other member to participants', () {
+    const friendship = FriendshipModel(
+      friendshipId: 'relation',
+      fromUid: 'user-a',
+      toUid: 'user-b',
+      memberUids: <String>['user-a', 'user-b'],
+      status: 'accepted',
+      fromDisplayName: 'Sara',
+      toDisplayName: 'Ali',
+    );
+
+    expect(friendship.otherUid('user-a'), 'user-b');
+    expect(friendship.displayNameFor('user-b'), 'Ali');
+    expect(() => friendship.otherUid('user-c'), throwsArgumentError);
   });
 }

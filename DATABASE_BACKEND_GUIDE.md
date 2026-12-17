@@ -12,8 +12,11 @@ screens.
 The backend now includes:
 
 - User profile creation for email and Google sign-in.
+- Limited name search, friend requests, and accepted friend links.
 - User-scoped contacts, debts, repayments, items, activity, and notifications.
 - Shared group, member, expense, and settlement collections.
+- Live group expense access for registered members only; friendship does not
+  expose private debts or personal records.
 - Atomic repayment transactions.
 - Live Firestore streams for UI updates.
 - Firestore security rules in [firestore.rules](firestore.rules).
@@ -57,6 +60,11 @@ Google login uses `AuthService.signInWithGoogle()`. After Firebase returns a
 user, login merges that user's name, email, photo, and provider list into
 `users/{uid}`.
 
+On authentication-state restoration, the sync service also refreshes the
+signed-in user's limited `userDirectory/{uid}` entry. This lets existing
+verified accounts appear in friend search after updating the app without
+requiring a new account. Unverified password accounts are not searchable.
+
 ## 4. Why the database class exists
 
 Screen files should usually handle UI and navigation. Database files should
@@ -84,11 +92,15 @@ The service creates the `debts/{debtId}` ID, adds timestamps, and calculates
 ```text
 users/{uid}
 ├── contacts/{contactId}
+├── friends/{friendUid}
 ├── debts/{debtId}
 │   └── repayments/{repaymentId}
 ├── borrowed_items/{itemId}
 ├── activities/{activityId}
 └── notifications/{notificationId}
+
+userDirectory/{uid}
+friendships/{friendshipId}
 
 groups/{groupId}
 ├── members/{memberId}
@@ -97,7 +109,11 @@ groups/{groupId}
 ```
 
 Private records use the signed-in UID. Shared groups use a top-level
-`memberUids` array because many users may need access.
+`memberUids` array because many users may need access. A user directory entry
+contains only a display name and optional photo. Users send and accept friend
+requests before they can be added to a group. Only group membership grants
+access to live shared expenses; friendship never exposes either user's private
+debts or personal data.
 
 ## 6. How document IDs work
 
@@ -187,6 +203,10 @@ StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
 ```
 
 Streams provide real-time updates after another device writes data.
+Registered friends added to the same group are added to `memberUids` and the
+group's `members` collection in one transaction. Their existing
+`watchMyGroups()` and `watchGroupExpenses()` streams then receive the group's
+updates in real time.
 
 ## 12. Security rules
 

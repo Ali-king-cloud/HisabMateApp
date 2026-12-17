@@ -1,9 +1,14 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../controllers/friends_controller.dart';
 import '../controllers/shared_expenses_controller.dart';
 import '../models/expense_model.dart';
+import '../models/friendship_model.dart';
 import '../models/group_member_model.dart';
 import '../models/group_model.dart';
+import '../models/user_directory_model.dart';
 import 'add_expense_screen.dart';
 
 class SharedExpensesScreen extends StatefulWidget {
@@ -17,6 +22,7 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
   static const green = Color(0xFF079F78);
 
   final SharedExpensesController _controller = SharedExpensesController();
+  final FriendsController _friendsController = Get.find<FriendsController>();
   String? _selectedGroupId;
 
   void _showMessage(String message, {bool isError = false}) {
@@ -90,6 +96,38 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
     String groupId,
     List<GroupMemberModel> currentMembers,
   ) async {
+    final addType = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.people_alt_outlined, color: green),
+              title: const Text('Add a HisabMate friend'),
+              subtitle: const Text('They can see live expenses in this group'),
+              onTap: () => Navigator.pop(sheetContext, 'friend'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.person_add_alt_1_outlined),
+              title: const Text('Add a person without the app'),
+              subtitle: const Text('They appear in records but cannot sign in'),
+              onTap: () => Navigator.pop(sheetContext, 'manual'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (addType == 'friend') {
+      await _addFriendMember(groupId, currentMembers);
+    } else if (addType == 'manual') {
+      await _addManualMember(groupId, currentMembers);
+    }
+  }
+
+  Future<void> _addManualMember(
+    String groupId,
+    List<GroupMemberModel> currentMembers,
+  ) async {
     final name = await _askForName(
       title: 'Add Group Member',
       fieldHint: 'Enter member name',
@@ -107,6 +145,107 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
       _showMessage('Member added');
     } catch (error) {
       _showMessage('Could not add member: $error', isError: true);
+    }
+  }
+
+  Future<void> _addFriendMember(
+    String groupId,
+    List<GroupMemberModel> currentMembers,
+  ) async {
+    final currentUid = _friendsController.currentUid;
+    final linkedUids = currentMembers
+        .map((member) => member.linkedUid)
+        .whereType<String>()
+        .toSet();
+    final friend = await showDialog<UserDirectoryModel>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Add a friend to this group'),
+        content: SizedBox(
+          width: 360,
+          height: 320,
+          child: StreamBuilder<List<FriendshipModel>>(
+            stream: _friendsController.watchFriendships(),
+            builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                return Center(
+                  child: Text('Unable to load friends: ${snapshot.error}'),
+                );
+              }
+              if (!snapshot.hasData) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              final friends = snapshot.data!
+                  .where(
+                    (friendship) =>
+                        friendship.status == 'accepted' &&
+                        friendship.includes(currentUid),
+                  )
+                  .where((friendship) {
+                    return !linkedUids.contains(
+                      friendship.otherUid(currentUid),
+                    );
+                  })
+                  .toList();
+              if (friends.isEmpty) {
+                return const Center(
+                  child: Text(
+                    'Accept a friend request first, or all your friends may already be in this group.',
+                    textAlign: TextAlign.center,
+                  ),
+                );
+              }
+              return ListView.separated(
+                itemCount: friends.length,
+                separatorBuilder: (context, index) => const Divider(height: 1),
+                itemBuilder: (context, index) {
+                  final friendship = friends[index];
+                  final friendUid = friendship.otherUid(currentUid);
+                  final name = friendship.displayNameFor(friendUid);
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: CircleAvatar(
+                      backgroundColor: green.withValues(alpha: 0.12),
+                      child: Text(
+                        name.isEmpty ? '?' : name[0].toUpperCase(),
+                        style: const TextStyle(
+                          color: green,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    title: Text(name),
+                    subtitle: const Text('Friend · live group access'),
+                    onTap: () => Navigator.pop(
+                      dialogContext,
+                      UserDirectoryModel(
+                        uid: friendUid,
+                        displayName: name,
+                        nameLower: name.toLowerCase(),
+                        photoUrl: friendship.photoUrlFor(friendUid),
+                      ),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (friend == null) return;
+
+    try {
+      await _controller.addFriendMember(groupId, friend);
+      _showMessage('${friend.displayName} added to the group');
+    } catch (error) {
+      _showMessage('Could not add friend: $error', isError: true);
     }
   }
 
@@ -222,6 +361,8 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
 
   Widget _groupContent(GroupModel group, List<GroupModel> groups) {
     final groupId = group.groupId!;
+    final isGroupCreator =
+        group.createdByUid == FirebaseAuth.instance.currentUser?.uid;
     return Column(
       children: [
         if (groups.length > 1)
@@ -289,11 +430,12 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
                             ),
                           ),
                         ),
-                        TextButton.icon(
-                          onPressed: () => _addMember(groupId, members),
-                          icon: const Icon(Icons.add, size: 18),
-                          label: const Text('Add Member'),
-                        ),
+                        if (isGroupCreator)
+                          TextButton.icon(
+                            onPressed: () => _addMember(groupId, members),
+                            icon: const Icon(Icons.add, size: 18),
+                            label: const Text('Add Member'),
+                          ),
                       ],
                     ),
                   ),
@@ -313,8 +455,9 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
                             itemBuilder: (context, index) {
                               final member = members[index];
                               return GestureDetector(
-                                onLongPress: () =>
-                                    _deleteMember(groupId, member),
+                                onLongPress: isGroupCreator
+                                    ? () => _deleteMember(groupId, member)
+                                    : null,
                                 child: Container(
                                   width: 75,
                                   margin: const EdgeInsets.only(right: 12),
@@ -325,8 +468,10 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
                                         backgroundColor: green.withValues(
                                           alpha: 0.1,
                                         ),
-                                        child: const Icon(
-                                          Icons.person,
+                                        child: Icon(
+                                          member.linkedUid == null
+                                              ? Icons.person
+                                              : Icons.sync,
                                           color: green,
                                         ),
                                       ),

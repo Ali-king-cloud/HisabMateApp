@@ -21,7 +21,10 @@ erDiagram
     USERS ||--o{ BORROWED_ITEMS : "tracks"
     USERS ||--o{ ACTIVITIES : "views"
     USERS ||--o{ NOTIFICATIONS : "receives"
+    USERS }o--o{ USERS : "friends"
     USERS }o--o{ GROUPS : "participates in"
+    USERS ||--|| USER_DIRECTORY : "publishes limited profile"
+    USERS ||--o{ FRIENDSHIPS : "requests/accepts"
 
     GROUPS ||--o{ GROUP_MEMBERS : "contains"
     GROUPS ||--o{ EXPENSES : "records"
@@ -37,11 +40,15 @@ erDiagram
 ```text
 users/{uid}
  ├── contacts/{contactId}
+ ├── friends/{friendUid}
  ├── debts/{debtId}
  │    └── repayments/{repaymentId}
  ├── borrowed_items/{itemId}
  ├── activities/{activityId}
  └── notifications/{notificationId}
+
+userDirectory/{uid}
+friendships/{friendshipId}
 
 groups/{groupId}
  ├── members/{memberId}
@@ -51,7 +58,10 @@ groups/{groupId}
 
 > **Why top-level `groups` + user-scoped subcollections?**
 > - Personal debts, borrowed items, contacts, and notifications belong strictly to one user (`users/{uid}/...`), making queries and security rules simple and fast.
-> - `groups` is a top-level collection so multiple registered HisabMate users can share the same group expenses in real time, while still allowing offline/non-app friends as group members.
+> - `userDirectory` contains only a signed-in user's searchable name and optional photo; it never exposes email, debts, or account summaries.
+> - `friendships` records requests and their accepted/declined state. Acceptance creates reciprocal `users/{uid}/friends/{friendUid}` links.
+> - Friend status alone does not share personal records. Only authenticated members of a `groups/{groupId}` can read that group's live expenses.
+> - Groups can still contain manual, non-app participants, but only registered members in `memberUids` can access the live group data.
 
 ---
 
@@ -79,7 +89,7 @@ Stores the authenticated user profile and cached dashboard summary totals (`Home
 ---
 
 ### 3.2 `users/{uid}/contacts/{contactId}`
-Stores friends/people the user transacts with (for the **People** bottom-nav tab and quick selection in debts, items, and groups).
+Stores private people/contacts used for personal records. These contact entries are not friend requests and do not grant access to another account's data.
 
 | Field | Type | Required | Description | Source in App |
 | :--- | :--- | :--- | :--- | :--- |
@@ -87,13 +97,44 @@ Stores friends/people the user transacts with (for the **People** bottom-nav tab
 | `name` | `string` | Yes | Display name (e.g., `"Okasha"`, `"Ali Ibrahim"`, `"Talha"`) | `HomeScreen`, `SharedExpensesScreen` |
 | `nameLower` | `string` | Yes | Lowercase name for duplicate prevention | `SharedExpensesScreen.addMember()` |
 | `phone` | `string \| null` | No | Optional phone number | WhatsApp/SMS reminders |
-| `email` | `string \| null` | No | Optional email | Friend linking |
-| `linkedUid` | `string \| null` | No | Optional `users/{uid}` if friend uses HisabMate | Shared sync |
+| `email` | `string \| null` | No | Optional private contact detail | Manual contact entry |
+| `linkedUid` | `string \| null` | No | Optional linked account reference; does not itself grant access | Contact matching |
 | `netBalance` | `number` | Yes | Positive = they owe you; negative = you owe them | People tab summary |
 | `activeDebtsCount` | `number` | Yes | Count of unsettled debts with this person | People tab |
 | `activeItemsCount` | `number` | Yes | Count of unreturned borrowed/lent items | People tab |
 | `createdAt` | `timestamp` | Yes | Creation time | — |
 | `updatedAt` | `timestamp` | Yes | Last interaction time | — |
+
+---
+
+### 3.2.1 `userDirectory/{uid}`
+Minimal signed-in-user directory used for name-prefix search. A directory entry is written from the authenticated user's profile and is removed for unverified password accounts.
+
+| Field | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `uid` | `string` | Yes | Firebase Authentication UID; same as document ID |
+| `displayName` | `string` | Yes | Public search name |
+| `nameLower` | `string` | Yes | Lowercase name used for prefix search |
+| `photoUrl` | `string \| null` | No | Optional account photo; no email or private balances are exposed |
+| `updatedAt` | `timestamp` | Yes | Last directory sync |
+
+Search is restricted to authenticated clients and a maximum of 20 results per query.
+
+### 3.2.2 `friendships/{friendshipId}` and `users/{uid}/friends/{friendUid}`
+`friendships` stores the single request/response record for a pair of accounts. The document ID is a deterministic encoding of the two UIDs, so duplicate requests for the same pair cannot create parallel relationships.
+
+| Field | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `fromUid` | `string` | Yes | User who sent the current request |
+| `toUid` | `string` | Yes | User who can accept or decline it |
+| `memberUids` | `array<string>` | Yes | The two UIDs allowed to read this relationship |
+| `fromDisplayName`, `toDisplayName` | `string` | Yes | Names shown in request and friend lists |
+| `fromPhotoUrl`, `toPhotoUrl` | `string \| null` | No | Optional profile photos |
+| `status` | `string` | Yes | `pending`, `accepted`, or `declined` |
+| `createdAt`, `updatedAt` | `timestamp` | Yes | Request and latest state-change times |
+| `respondedAt` | `timestamp` | No | Set when the recipient accepts or declines |
+
+On acceptance, the same transaction writes a small reciprocal friend link under each user's `friends` subcollection. Those links are checked by Firestore rules before a group creator can add that friend. Removing a friendship does not remove existing group memberships; existing group members retain access to that group's shared records.
 
 ---
 
@@ -107,7 +148,7 @@ Represents a shared expense group (roommates, trip, hostel, family).
 | `description` | `string \| null` | No | Optional group description | — |
 | `currency` | `string` | Yes | Default `"PKR"` | `AddExpenseScreen` |
 | `createdByUid` | `string` | Yes | Creator's `uid` | Auth |
-| `memberUids` | `array<string>` | Yes | All registered user UIDs in the group (used for Firestore security rules & `arrayContains` queries) | Auth / Sync |
+| `memberUids` | `array<string>` | Yes | Only authenticated app members; used for Firestore rules and live group queries |
 | `memberCount` | `number` | Yes | Number of members in `members` subcollection | `SharedExpensesScreen` |
 | `totalExpensesAmount` | `number` | Yes | Cumulative group spend | Group header |
 | `expensesCount` | `number` | Yes | Total count of expenses (`"X Expenses"`) | `SharedExpensesScreen` |
@@ -119,10 +160,10 @@ Replaces the in-memory `List<String> members` in `SharedExpensesScreen`.
 
 | Field | Type | Required | Description | Source in App |
 | :--- | :--- | :--- | :--- | :--- |
-| `memberId` | `string` | Yes | Document ID | Auto-generated |
+| `memberId` | `string` | Yes | Document ID; registered members use their UID, manual members use an auto ID |
 | `name` | `string` | Yes | Member display name | `SharedExpensesScreen` |
 | `nameLower` | `string` | Yes | Lowercase name to prevent duplicates | `SharedExpensesScreen.addMember()` |
-| `linkedUid` | `string \| null` | No | App user UID if registered, else `null` for offline member | Multi-user sync |
+| `linkedUid` | `string \| null` | No | App UID for a registered, accepted friend; omitted for offline/manual participants |
 | `contactId` | `string \| null` | No | Link to owner's `contacts/{contactId}` | Contacts |
 | `totalPaid` | `number` | Yes | Total amount paid by this member in the group | Balance calculation |
 | `totalOwedShare` | `number` | Yes | Total share assigned across group expenses | Balance calculation |
@@ -287,47 +328,27 @@ Create these indexes in `firestore.indexes.json` (or via Firebase Console link w
 
 ---
 
-## 5. Recommended Firestore Security Rules
+## 5. Firestore Security Rules
 
-```javascript
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    function isSignedIn() {
-      return request.auth != null;
-    }
+The deployable rules live in [`firestore.rules`](firestore.rules). They enforce:
 
-    function isOwner(uid) {
-      return isSignedIn() && request.auth.uid == uid;
-    }
+- Personal user documents and personal subcollections are accessible only to
+  their owner.
+- Signed-in users can search a limited directory containing display names and
+  optional photos only; email and personal financial records are not indexed.
+- Friend requests can be created by the sender and accepted or declined only
+  by the recipient. Friend links are written only after an accepted request.
+- Friend status alone never grants access to debts, account summaries, or
+  private expenses.
+- Only a group creator can add an accepted friend as a registered group member.
+  Group expenses and settlements are readable only by current group members.
+- A group membership change and its member document must be committed together;
+  group expense totals are updated only with a newly created expense.
 
-    // User profile & private subcollections (contacts, debts, repayments, borrowed_items, activities, notifications)
-    match /users/{uid} {
-      allow read, write: if isOwner(uid);
+Deploy rules and indexes together after reviewing the project target:
 
-      match /{subcollection}/{docId} {
-        allow read, write: if isOwner(uid);
-
-        match /{nestedCollection}/{nestedDocId} {
-          allow read, write: if isOwner(uid);
-        }
-      }
-    }
-
-    // Shared groups & subcollections (members, expenses, settlements)
-    match /groups/{groupId} {
-      allow create: if isSignedIn()
-        && request.auth.uid in request.resource.data.memberUids;
-      allow read, update, delete: if isSignedIn()
-        && request.auth.uid in resource.data.memberUids;
-
-      match /{subcollection}/{docId} {
-        allow read, write: if isSignedIn()
-          && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberUids;
-      }
-    }
-  }
-}
+```powershell
+firebase deploy --only firestore
 ```
 
 ---

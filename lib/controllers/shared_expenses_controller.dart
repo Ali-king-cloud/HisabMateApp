@@ -2,6 +2,7 @@ import '../database/firestore_database.dart';
 import '../models/expense_model.dart';
 import '../models/group_member_model.dart';
 import '../models/group_model.dart';
+import '../models/user_directory_model.dart';
 import '../models/member_split_model.dart';
 
 class SharedExpensesController {
@@ -35,6 +36,10 @@ class SharedExpensesController {
       throw ArgumentError('A member name is required.');
     }
     return _db.addGroupMember(groupId, GroupMemberModel(name: trimmedName));
+  }
+
+  Future<String> addFriendMember(String groupId, UserDirectoryModel friend) {
+    return _db.addGroupFriend(groupId, friend);
   }
 
   Future<void> deleteMember(String groupId, String memberId) {

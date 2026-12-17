@@ -10,32 +10,412 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
-    // A user's profile and private subcollections belong only to that UID.
+    function expectedFriendshipId(uidA, uidB) {
+      return uidA < uidB
+        ? uidA.size() + '_' + uidA + uidB
+        : uidB.size() + '_' + uidB + uidA;
+    }
+
+    function friendshipPath(friendshipId) {
+      return /databases/$(database)/documents/friendships/$(friendshipId);
+    }
+
+    function friendLinkPath(uid, friendUid) {
+      return /databases/$(database)/documents/users/$(uid)/friends/$(friendUid);
+    }
+
+    function isAcceptedFriend(uid, friendUid) {
+      let linkPath = friendLinkPath(uid, friendUid);
+      return exists(linkPath)
+        && get(linkPath).data.friendUid == friendUid
+        && exists(friendshipPath(get(linkPath).data.friendshipId))
+        && get(friendshipPath(get(linkPath).data.friendshipId)).data.status == 'accepted'
+        && get(friendshipPath(get(linkPath).data.friendshipId)).data.memberUids.hasAll([uid, friendUid]);
+    }
+
+    function isAcceptedFriendAfter(uid, friendUid, friendshipId) {
+      let relationPath = friendshipPath(friendshipId);
+      return existsAfter(relationPath)
+        && getAfter(relationPath).data.status == 'accepted'
+        && getAfter(relationPath).data.memberUids.hasAll([uid, friendUid]);
+    }
+
+    function groupPath(groupId) {
+      return /databases/$(database)/documents/groups/$(groupId);
+    }
+
+    function isGroupMember(groupId) {
+      let path = groupPath(groupId);
+      return isSignedIn()
+        && exists(path)
+        && request.auth.uid in get(path).data.memberUids;
+    }
+
+    function isGroupCreator(groupId) {
+      let path = groupPath(groupId);
+      return isGroupMember(groupId)
+        && get(path).data.createdByUid == request.auth.uid;
+    }
+
     match /users/{uid} {
       allow read, write: if isOwner(uid);
 
+      match /friends/{friendUid} {
+        allow read: if isOwner(uid);
+        allow create, update: if isSignedIn()
+          && request.resource.data.keys().hasOnly([
+            'friendUid',
+            'friendshipId',
+            'displayName',
+            'photoUrl',
+            'createdAt'
+          ])
+          && request.resource.data.friendUid == friendUid
+          && request.resource.data.friendshipId is string
+          && request.resource.data.displayName is string
+          && request.auth.uid in [uid, friendUid]
+          && isAcceptedFriendAfter(
+            uid,
+            friendUid,
+            request.resource.data.friendshipId
+          );
+        allow delete: if isSignedIn()
+          && request.auth.uid in [uid, friendUid]
+          && (
+            !existsAfter(
+              friendshipPath(resource.data.friendshipId)
+            )
+            || get(friendshipPath(resource.data.friendshipId)).data.status == 'accepted'
+          );
+      }
+
       match /{subcollection}/{documentId} {
-        allow read, write: if isOwner(uid);
+        allow read, write: if isOwner(uid) && subcollection != 'friends';
 
         match /{nestedCollection}/{nestedDocumentId} {
-          allow read, write: if isOwner(uid);
+          allow read, write: if isOwner(uid)
+            && subcollection != 'friends';
         }
       }
     }
 
-    // Shared groups are readable/writable only by registered members.
-    match /groups/{groupId} {
-      allow create: if isSignedIn()
-        && request.auth.uid in request.resource.data.memberUids;
+    match /userDirectory/{uid} {
+      allow get: if isSignedIn();
+      allow list: if isSignedIn()
+        && request.query.limit != null
+        && request.query.limit <= 20;
+      allow create, update: if isOwner(uid)
+        && request.resource.data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'nameLower',
+          'photoUrl',
+          'updatedAt'
+        ])
+        && request.resource.data.uid == uid
+        && request.resource.data.displayName is string
+        && request.resource.data.nameLower is string
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isOwner(uid);
+    }
 
-      allow read, update, delete: if isSignedIn()
+    match /friendships/{friendshipId} {
+      allow read: if isSignedIn()
         && request.auth.uid in resource.data.memberUids;
 
-      match /{subcollection}/{documentId} {
-        allow read, write: if isSignedIn()
-          && request.auth.uid in getAfter(
-            /databases/$(database)/documents/groups/$(groupId)
-          ).data.memberUids;
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly([
+          'fromUid',
+          'toUid',
+          'memberUids',
+          'fromDisplayName',
+          'toDisplayName',
+          'fromPhotoUrl',
+          'toPhotoUrl',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.fromUid == request.auth.uid
+        && friendshipId == expectedFriendshipId(
+          request.resource.data.fromUid,
+          request.resource.data.toUid
+        )
+        && request.resource.data.toUid is string
+        && request.resource.data.toUid != request.auth.uid
+        && exists(
+          /databases/$(database)/documents/userDirectory/$(request.resource.data.toUid)
+        )
+        && request.resource.data.memberUids is list
+        && request.resource.data.memberUids.size() == 2
+        && request.resource.data.memberUids.hasAll([
+          request.resource.data.fromUid,
+          request.resource.data.toUid
+        ])
+        && request.resource.data.status == 'pending'
+        && request.resource.data.fromDisplayName is string
+        && request.resource.data.toDisplayName is string
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && request.auth.uid in resource.data.memberUids
+        && (
+          (
+            resource.data.status == 'pending'
+            && request.auth.uid == resource.data.toUid
+            && request.resource.data.status in ['accepted', 'declined']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status',
+              'respondedAt',
+              'updatedAt'
+            ])
+            && request.resource.data.updatedAt == request.time
+          )
+          || (
+            resource.data.status == 'declined'
+            && request.resource.data.status == 'pending'
+            && request.resource.data.fromUid == request.auth.uid
+            && request.resource.data.toUid in resource.data.memberUids
+            && request.resource.data.toUid != request.auth.uid
+            && request.resource.data.memberUids == resource.data.memberUids
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'fromUid',
+              'toUid',
+              'fromDisplayName',
+              'toDisplayName',
+              'fromPhotoUrl',
+              'toPhotoUrl',
+              'status',
+              'respondedAt',
+              'updatedAt'
+            ])
+            && request.resource.data.updatedAt == request.time
+          )
+        );
+
+      allow delete: if isSignedIn()
+        && request.auth.uid in resource.data.memberUids;
+    }
+
+    match /groups/{groupId} {
+      allow create: if isSignedIn()
+        && request.resource.data.createdByUid == request.auth.uid
+        && request.resource.data.memberUids is list
+        && request.resource.data.memberUids.size() == 1
+        && request.resource.data.memberUids.hasAll([request.auth.uid])
+        && request.resource.data.memberCount == 1
+        && request.resource.data.totalExpensesAmount == 0
+        && request.resource.data.expensesCount == 0;
+
+      allow read: if isSignedIn()
+        && request.auth.uid in resource.data.memberUids;
+      allow update: if isGroupMember(groupId)
+        && (
+          (
+            isGroupMember(groupId)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'memberCount',
+              'updatedAt'
+            ])
+            && request.resource.data.memberUids == resource.data.memberUids
+            && (
+              request.resource.data.memberCount == resource.data.memberCount + 1
+              || request.resource.data.memberCount == resource.data.memberCount - 1
+            )
+          )
+          || (
+            request.auth.uid == resource.data.createdByUid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'memberUids',
+              'memberCount',
+              'lastAddedUid',
+              'updatedAt'
+            ])
+            && request.resource.data.lastAddedUid is string
+            && !resource.data.memberUids.hasAny([
+              request.resource.data.lastAddedUid
+            ])
+            && request.resource.data.memberUids.size()
+              == resource.data.memberUids.size() + 1
+            && request.resource.data.memberUids.hasAll(resource.data.memberUids)
+            && request.resource.data.memberUids.hasAll([
+              request.resource.data.lastAddedUid
+            ])
+            && request.resource.data.memberCount == resource.data.memberCount + 1
+            && isAcceptedFriend(request.auth.uid, request.resource.data.lastAddedUid)
+            && getAfter(
+              /databases/$(database)/documents/groups/$(groupId)/members/$(request.resource.data.lastAddedUid)
+            ).data.linkedUid == request.resource.data.lastAddedUid
+          )
+          || (
+            request.auth.uid == resource.data.createdByUid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'memberUids',
+              'memberCount',
+              'lastRemovedUid',
+              'updatedAt'
+            ])
+            && request.resource.data.lastRemovedUid is string
+            && resource.data.memberUids.hasAny([
+              request.resource.data.lastRemovedUid
+            ])
+            && request.resource.data.memberUids.size()
+              == resource.data.memberUids.size() - 1
+            && resource.data.memberUids.hasAll(request.resource.data.memberUids)
+            && !request.resource.data.memberUids.hasAny([
+              request.resource.data.lastRemovedUid
+            ])
+            && request.resource.data.memberCount == resource.data.memberCount - 1
+            && !existsAfter(
+              /databases/$(database)/documents/groups/$(groupId)/members/$(request.resource.data.lastRemovedUid)
+            )
+          )
+          || (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'totalExpensesAmount',
+              'expensesCount',
+              'lastExpenseId',
+              'updatedAt'
+            ])
+            && request.resource.data.lastExpenseId is string
+            && !exists(
+              /databases/$(database)/documents/groups/$(groupId)/expenses/$(request.resource.data.lastExpenseId)
+            )
+            && getAfter(
+              /databases/$(database)/documents/groups/$(groupId)/expenses/$(request.resource.data.lastExpenseId)
+            ).data.createdByUid == request.auth.uid
+            && request.resource.data.totalExpensesAmount
+              == resource.data.totalExpensesAmount
+                + getAfter(
+                  /databases/$(database)/documents/groups/$(groupId)/expenses/$(request.resource.data.lastExpenseId)
+                ).data.amount
+            && request.resource.data.expensesCount == resource.data.expensesCount + 1
+            && request.resource.data.updatedAt == request.time
+          )
+          || (
+            !resource.data.keys().hasAny(['lastExpenseId'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'totalExpensesAmount',
+              'expensesCount',
+              'updatedAt'
+            ])
+            && request.resource.data.totalExpensesAmount
+              > resource.data.totalExpensesAmount
+            && request.resource.data.expensesCount == resource.data.expensesCount + 1
+            && request.resource.data.updatedAt == request.time
+          )
+        );
+      allow delete: if isGroupCreator(groupId);
+
+      match /members/{memberId} {
+        function parentPath() {
+          return /databases/$(database)/documents/groups/$(groupId);
+        }
+
+        function parentAfter() {
+          return getAfter(parentPath()).data;
+        }
+
+        function validMemberFields() {
+          return request.resource.data.keys().hasOnly([
+            'memberId',
+            'name',
+            'nameLower',
+            'linkedUid',
+            'photoUrl',
+            'contactId',
+            'totalPaid',
+            'totalOwedShare',
+            'netBalance',
+            'addedAt'
+          ]);
+        }
+
+        allow read: if isGroupMember(groupId);
+        allow create: if isSignedIn()
+          && validMemberFields()
+          && request.resource.data.memberId == memberId
+          && request.resource.data.name is string
+          && request.resource.data.nameLower is string
+          && (
+            (
+              !request.resource.data.keys().hasAny(['linkedUid'])
+              && isGroupMember(groupId)
+              && parentAfter().memberCount
+                == get(parentPath()).data.memberCount + 1
+            )
+            || (
+              parentAfter().memberUids.hasAll([
+                request.resource.data.linkedUid
+              ])
+              && (
+                (
+                  request.resource.data.linkedUid == request.auth.uid
+                  && parentAfter().createdByUid == request.auth.uid
+                  && parentAfter().memberCount == 1
+                )
+                || (
+                  request.resource.data.linkedUid == memberId
+                  && parentAfter().createdByUid == request.auth.uid
+                  && parentAfter().lastAddedUid == memberId
+                  && parentAfter().memberCount
+                    == get(parentPath()).data.memberCount + 1
+                  && isAcceptedFriend(request.auth.uid, memberId)
+                )
+              )
+            )
+          );
+        allow update: if isGroupCreator(groupId)
+          && validMemberFields()
+          && request.resource.data.linkedUid == resource.data.linkedUid
+          && request.resource.data.memberId == resource.data.memberId;
+        allow delete: if isGroupMember(groupId)
+          && (
+            (
+              !resource.data.keys().hasAny(['linkedUid'])
+              && isGroupMember(groupId)
+              && getAfter(parentPath()).data.memberUids
+                == get(parentPath()).data.memberUids
+              && getAfter(parentPath()).data.memberCount
+                == get(parentPath()).data.memberCount - 1
+            )
+            || (
+              isGroupCreator(groupId)
+              && resource.data.linkedUid == memberId
+              && resource.data.linkedUid != get(parentPath()).data.createdByUid
+              && getAfter(parentPath()).data.lastRemovedUid == memberId
+              && !getAfter(parentPath()).data.memberUids.hasAny([memberId])
+              && getAfter(parentPath()).data.memberCount
+                == get(parentPath()).data.memberCount - 1
+            )
+          );
+      }
+
+      match /expenses/{expenseId} {
+        allow read: if isGroupMember(groupId);
+        allow create: if isGroupMember(groupId)
+          && request.resource.data.createdByUid == request.auth.uid
+          && request.resource.data.expenseId == expenseId
+          && request.resource.data.amount is number
+          && request.resource.data.amount > 0;
+        allow update: if isGroupMember(groupId)
+          && (
+            request.auth.uid == resource.data.createdByUid
+            || isGroupCreator(groupId)
+          )
+          && request.resource.data.createdByUid == resource.data.createdByUid;
+        allow delete: if isGroupCreator(groupId);
+      }
+
+      match /settlements/{settlementId} {
+        allow read: if isGroupMember(groupId);
+        allow create: if isGroupMember(groupId)
+          && request.resource.data.recordedByUid == request.auth.uid
+          && request.resource.data.settlementId == settlementId
+          && request.resource.data.amount is number
+          && request.resource.data.amount > 0;
+        allow update, delete: if isGroupCreator(groupId);
       }
     }
   }

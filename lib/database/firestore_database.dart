@@ -7,8 +7,10 @@ import 'dart:developer' as developer;
 import '../models/borrowed_item_model.dart';
 import '../models/debt_model.dart';
 import '../models/expense_model.dart';
+import '../models/friendship_model.dart';
 import '../models/group_member_model.dart';
 import '../models/group_model.dart';
+import '../models/user_directory_model.dart';
 import '../models/user_profile_model.dart';
 import 'local_database.dart';
 
@@ -59,13 +61,70 @@ class FirestoreDatabase {
   ///
   /// `SetOptions(merge: true)` preserves fields that are not included in
   /// [profileData], such as notification preferences or fcmTokens.
-  Future<void> saveUserProfile(UserProfileModel profileData) {
+  Future<void> saveUserProfile(UserProfileModel profileData) async {
+    final uid = requiredUid;
+    if (profileData.uid != uid) {
+      throw StateError('A user can only save their own profile.');
+    }
+    final currentUser = FirebaseAuth.instance.currentUser!;
+
     final data = <String, dynamic>{
       ...profileData.toMap(),
       'updatedAt': FieldValue.serverTimestamp(),
       'lastLoginAt': FieldValue.serverTimestamp(),
     };
-    return userRef(profileData.uid).set(data, SetOptions(merge: true));
+    final storedProfile = profileData.displayName.trim().isEmpty
+        ? await userRef(uid).get()
+        : null;
+    final storedName = storedProfile?.data()?['displayName'] as String?;
+    final directoryName = profileData.displayName.trim().isNotEmpty
+        ? profileData.displayName.trim()
+        : currentUser.displayName?.trim().isNotEmpty == true
+        ? currentUser.displayName!.trim()
+        : storedName?.trim().isNotEmpty == true
+        ? storedName!.trim()
+        : currentUser.email?.split('@').first ?? '';
+    data['displayName'] = directoryName;
+
+    final directoryRef = _firestore.collection('userDirectory').doc(uid);
+    final directoryPhoto = profileData.photoUrl ?? currentUser.photoURL;
+    final canDiscoverUser =
+        currentUser.emailVerified ||
+        currentUser.providerData.any(
+          (provider) => provider.providerId != 'password',
+        );
+
+    final batch = _firestore.batch()
+      ..set(userRef(uid), data, SetOptions(merge: true));
+    if (directoryName.isEmpty || !canDiscoverUser) {
+      batch.delete(directoryRef);
+    } else {
+      batch.set(directoryRef, <String, dynamic>{
+        'uid': uid,
+        'displayName': directoryName,
+        'nameLower': directoryName.toLowerCase(),
+        'photoUrl': directoryPhoto,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  }
+
+  Future<void> syncCurrentUserProfile() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    await saveUserProfile(
+      UserProfileModel(
+        uid: user.uid,
+        displayName: user.displayName ?? '',
+        email: user.email,
+        photoUrl: user.photoURL,
+        phoneNumber: user.phoneNumber,
+        authProviders: user.providerData
+            .map((provider) => provider.providerId)
+            .toList(),
+      ),
+    );
   }
 
   /// Reads the signed-in user's profile once.
@@ -80,6 +139,178 @@ class FirestoreDatabase {
       (snapshot) =>
           snapshot.exists ? UserProfileModel.fromFirestore(snapshot) : null,
     );
+  }
+
+  Stream<List<UserDirectoryModel>> searchUserDirectory(String namePrefix) {
+    final prefix = namePrefix.trim().toLowerCase();
+    if (prefix.length < 2) {
+      throw ArgumentError('Enter at least two letters to search.');
+    }
+    return _firestore
+        .collection('userDirectory')
+        .orderBy('nameLower')
+        .startAt(<String>[prefix])
+        .endAt(<String>['$prefix\uf8ff'])
+        .limit(20)
+        .snapshots()
+        .map(
+          (snapshot) => snapshot.docs
+              .map(UserDirectoryModel.fromFirestore)
+              .where((profile) => profile.uid != requiredUid)
+              .toList(),
+        );
+  }
+
+  Stream<List<FriendshipModel>> watchMyFriendships() {
+    return _firestore
+        .collection('friendships')
+        .where('memberUids', arrayContains: requiredUid)
+        .snapshots()
+        .map(
+          (snapshot) =>
+              snapshot.docs.map(FriendshipModel.fromFirestore).toList(),
+        );
+  }
+
+  Future<void> sendFriendRequest(UserDirectoryModel target) async {
+    final uid = requiredUid;
+    if (target.uid == uid) {
+      throw ArgumentError('You cannot send a friend request to yourself.');
+    }
+
+    final currentUser = FirebaseAuth.instance.currentUser!;
+    final friendshipId = FriendshipModel.documentIdFor(uid, target.uid);
+    final friendshipRef = _firestore
+        .collection('friendships')
+        .doc(friendshipId);
+
+    await _firestore.runTransaction((transaction) async {
+      final targetSnapshot = await transaction.get(
+        _firestore.collection('userDirectory').doc(target.uid),
+      );
+      final friendshipSnapshot = await transaction.get(friendshipRef);
+      if (!targetSnapshot.exists) {
+        throw StateError('This user is no longer available.');
+      }
+
+      final currentFriendship = friendshipSnapshot.data();
+      if (currentFriendship != null) {
+        final status = currentFriendship['status'] as String?;
+        if (status == 'accepted') {
+          throw StateError('You are already friends.');
+        }
+        if (status == 'pending') {
+          throw StateError(
+            currentFriendship['toUid'] == uid
+                ? 'This user has already sent you a request.'
+                : 'Your friend request is already pending.',
+          );
+        }
+      }
+
+      final fromName = currentUser.displayName?.trim().isNotEmpty == true
+          ? currentUser.displayName!.trim()
+          : currentUser.email?.split('@').first ?? 'HisabMate user';
+      final targetProfile = UserDirectoryModel.fromMap(
+        targetSnapshot.data()!,
+        uid: target.uid,
+      );
+      final toName = targetProfile.displayName;
+      final data = <String, dynamic>{
+        'fromUid': uid,
+        'toUid': target.uid,
+        'memberUids': <String>[uid, target.uid]..sort(),
+        'fromDisplayName': fromName,
+        'toDisplayName': toName,
+        'fromPhotoUrl': currentUser.photoURL,
+        'toPhotoUrl': targetProfile.photoUrl,
+        'status': 'pending',
+        'updatedAt': FieldValue.serverTimestamp(),
+      };
+
+      if (currentFriendship == null) {
+        transaction.set(friendshipRef, <String, dynamic>{
+          ...data,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+      } else {
+        transaction.update(friendshipRef, <String, dynamic>{
+          ...data,
+          'respondedAt': FieldValue.delete(),
+        });
+      }
+    });
+  }
+
+  Future<void> respondToFriendRequest(
+    FriendshipModel request, {
+    required bool accept,
+  }) async {
+    final uid = requiredUid;
+    final friendshipRef = _firestore
+        .collection('friendships')
+        .doc(request.friendshipId);
+    final otherUid = request.otherUid(uid);
+
+    await _firestore.runTransaction((transaction) async {
+      final snapshot = await transaction.get(friendshipRef);
+      final data = snapshot.data();
+      if (data == null || data['status'] != 'pending' || data['toUid'] != uid) {
+        throw StateError('This friend request is no longer available.');
+      }
+
+      final now = FieldValue.serverTimestamp();
+      transaction.update(friendshipRef, <String, dynamic>{
+        'status': accept ? 'accepted' : 'declined',
+        'respondedAt': now,
+        'updatedAt': now,
+      });
+      if (!accept) return;
+
+      final currentUser = FirebaseAuth.instance.currentUser!;
+      final currentName = currentUser.displayName?.trim().isNotEmpty == true
+          ? currentUser.displayName!.trim()
+          : currentUser.email?.split('@').first ?? 'HisabMate user';
+      final myFriendRef = userRef(uid).collection('friends').doc(otherUid);
+      final theirFriendRef = userRef(otherUid).collection('friends').doc(uid);
+
+      transaction.set(myFriendRef, <String, dynamic>{
+        'friendUid': otherUid,
+        'friendshipId': request.friendshipId,
+        'displayName': request.displayNameFor(otherUid),
+        if (request.photoUrlFor(otherUid) != null)
+          'photoUrl': request.photoUrlFor(otherUid),
+        'createdAt': now,
+      });
+      transaction.set(theirFriendRef, <String, dynamic>{
+        'friendUid': uid,
+        'friendshipId': request.friendshipId,
+        'displayName': currentName,
+        if (currentUser.photoURL != null) 'photoUrl': currentUser.photoURL,
+        'createdAt': now,
+      });
+    });
+  }
+
+  Future<void> removeFriendship(FriendshipModel friendship) async {
+    final uid = requiredUid;
+    if (!friendship.includes(uid)) {
+      throw StateError('Only a friend can remove this friendship.');
+    }
+    final otherUid = friendship.otherUid(uid);
+    final friendshipRef = _firestore
+        .collection('friendships')
+        .doc(friendship.friendshipId);
+
+    await _firestore.runTransaction((transaction) async {
+      final snapshot = await transaction.get(friendshipRef);
+      if (snapshot.data()?['status'] != 'accepted') {
+        throw StateError('This friendship is no longer active.');
+      }
+      transaction.delete(friendshipRef);
+      transaction.delete(userRef(uid).collection('friends').doc(otherUid));
+      transaction.delete(userRef(otherUid).collection('friends').doc(uid));
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -588,7 +819,11 @@ class FirestoreDatabase {
     final now = FieldValue.serverTimestamp();
     final ref = _firestore.collection('groups').doc();
     final uid = requiredUid;
-    final memberRef = ref.collection('members').doc();
+    final currentUser = FirebaseAuth.instance.currentUser!;
+    final memberName = currentUser.displayName?.trim().isNotEmpty == true
+        ? currentUser.displayName!.trim()
+        : currentUser.email?.split('@').first ?? 'Me';
+    final memberRef = ref.collection('members').doc(uid);
     await _firestore.runTransaction((transaction) async {
       transaction.set(ref, <String, dynamic>{
         ...group.toMap(),
@@ -598,16 +833,15 @@ class FirestoreDatabase {
         'memberCount': 1,
         'totalExpensesAmount': 0,
         'expensesCount': 0,
+        'lastExpenseId': '',
         'createdAt': now,
         'updatedAt': now,
       });
       transaction.set(memberRef, <String, dynamic>{
-        'memberId': memberRef.id,
-        'name': FirebaseAuth.instance.currentUser?.displayName ?? 'Me',
+        'memberId': uid,
+        'name': memberName,
         'linkedUid': uid,
-        'nameLower': (FirebaseAuth.instance.currentUser?.displayName ?? 'Me')
-            .trim()
-            .toLowerCase(),
+        'nameLower': memberName.toLowerCase(),
         'totalPaid': 0,
         'totalOwedShare': 0,
         'netBalance': 0,
@@ -630,6 +864,11 @@ class FirestoreDatabase {
 
   /// Adds a member to groups/{groupId}/members.
   Future<String> addGroupMember(String groupId, GroupMemberModel member) async {
+    if (member.linkedUid != null) {
+      throw ArgumentError(
+        'Registered friends must be added using addGroupFriend.',
+      );
+    }
     final now = FieldValue.serverTimestamp();
     final groupRef = _firestore.collection('groups').doc(groupId);
     final ref = groupRef.collection('members').doc();
@@ -652,6 +891,67 @@ class FirestoreDatabase {
     return ref.id;
   }
 
+  Future<String> addGroupFriend(
+    String groupId,
+    UserDirectoryModel friend,
+  ) async {
+    final uid = requiredUid;
+    if (friend.uid == uid) {
+      throw ArgumentError('You are already a member of this group.');
+    }
+
+    final groupRef = _firestore.collection('groups').doc(groupId);
+    final friendshipRef = userRef(uid).collection('friends').doc(friend.uid);
+    final memberRef = groupRef.collection('members').doc(friend.uid);
+    final now = FieldValue.serverTimestamp();
+
+    await _firestore.runTransaction((transaction) async {
+      final groupSnapshot = await transaction.get(groupRef);
+      final friendshipSnapshot = await transaction.get(friendshipRef);
+      final memberSnapshot = await transaction.get(memberRef);
+      final groupData = groupSnapshot.data();
+      if (groupData == null) {
+        throw StateError('Group $groupId no longer exists.');
+      }
+      if (groupData['createdByUid'] != uid) {
+        throw StateError('Only the group creator can add app friends.');
+      }
+      if (!friendshipSnapshot.exists ||
+          friendshipSnapshot.data()?['friendUid'] != friend.uid) {
+        throw StateError('Only accepted friends can join this group.');
+      }
+      if (memberSnapshot.exists) {
+        throw StateError('${friend.displayName} is already in this group.');
+      }
+
+      final memberUids = List<String>.from(
+        groupData['memberUids'] as List? ?? const <String>[],
+      );
+      if (memberUids.contains(friend.uid)) {
+        throw StateError('${friend.displayName} is already in this group.');
+      }
+
+      transaction.set(memberRef, <String, dynamic>{
+        'memberId': friend.uid,
+        'name': friend.displayName,
+        'nameLower': friend.displayName.trim().toLowerCase(),
+        'linkedUid': friend.uid,
+        if (friend.photoUrl != null) 'photoUrl': friend.photoUrl,
+        'totalPaid': 0,
+        'totalOwedShare': 0,
+        'netBalance': 0,
+        'addedAt': now,
+      });
+      transaction.update(groupRef, <String, dynamic>{
+        'memberUids': <String>[...memberUids, friend.uid],
+        'memberCount': FieldValue.increment(1),
+        'lastAddedUid': friend.uid,
+        'updatedAt': now,
+      });
+    });
+    return friend.uid;
+  }
+
   Stream<List<GroupMemberModel>> watchGroupMembers(String groupId) {
     return _firestore
         .collection('groups')
@@ -666,17 +966,37 @@ class FirestoreDatabase {
   }
 
   Future<void> deleteGroupMember(String groupId, String memberId) async {
+    final uid = requiredUid;
     final groupRef = _firestore.collection('groups').doc(groupId);
     final memberRef = groupRef.collection('members').doc(memberId);
     await _firestore.runTransaction((transaction) async {
       final groupSnapshot = await transaction.get(groupRef);
       final memberSnapshot = await transaction.get(memberRef);
-      if (!groupSnapshot.exists || !memberSnapshot.exists) return;
+      final groupData = groupSnapshot.data();
+      final memberData = memberSnapshot.data();
+      if (groupData == null || memberData == null) return;
+      if (groupData['createdByUid'] != uid) {
+        throw StateError('Only the group creator can remove members.');
+      }
+      final linkedUid = memberData['linkedUid'] as String?;
+      if (linkedUid == uid) {
+        throw StateError('The group creator cannot remove themself.');
+      }
+
       transaction.delete(memberRef);
-      transaction.update(groupRef, <String, dynamic>{
+      final updates = <String, dynamic>{
         'memberCount': FieldValue.increment(-1),
         'updatedAt': FieldValue.serverTimestamp(),
-      });
+      };
+      if (linkedUid != null) {
+        final memberUids = List<String>.from(
+          groupData['memberUids'] as List? ?? const <String>[],
+        )..remove(linkedUid);
+        updates
+          ..['memberUids'] = memberUids
+          ..['lastRemovedUid'] = linkedUid;
+      }
+      transaction.update(groupRef, updates);
     });
   }
 
@@ -827,6 +1147,7 @@ class FirestoreDatabase {
             (data['amount'] as num).toDouble(),
           ),
           'expensesCount': FieldValue.increment(1),
+          'lastExpenseId': write.documentId,
           'updatedAt': now,
         });
       });
@@ -870,7 +1191,7 @@ class FirestoreDatabase {
     await ref.set(<String, dynamic>{
       ...settlement,
       'settlementId': ref.id,
-      'recordedByUid': settlement['recordedByUid'] ?? requiredUid,
+      'recordedByUid': requiredUid,
       'settledAt': settlement['settledAt'] ?? now,
     });
     return ref.id;

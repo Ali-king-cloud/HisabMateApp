@@ -12,14 +12,17 @@ import 'controllers/borrowed_items_controller.dart';
 import 'controllers/auth_controller.dart';
 import 'controllers/dashboard_controller.dart';
 import 'controllers/debt_controller.dart';
+import 'controllers/friends_controller.dart';
 import 'database/firestore_database.dart';
 import 'database/sqflite_initializer.dart';
 import 'database/sync_service.dart';
 import 'firebase_options.dart';
 import 'screens/forgot_password_screen.dart';
+import 'screens/friends_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/onboarding_screen.dart';
+import 'screens/profile_screen.dart';
 import 'screens/signup_screen.dart';
 import 'screens/splash_screen.dart';
 
@@ -51,6 +54,7 @@ class HisabMateApp extends StatelessWidget {
         unawaited(syncService.start());
         Get.put(AuthController(database: database));
         Get.put(DebtController(database: database));
+        Get.put(FriendsController(database: database));
         Get.put(BorrowedItemsController(database: database));
         Get.put(DashboardController(database: database));
       }),
@@ -68,6 +72,8 @@ class HisabMateApp extends StatelessWidget {
       getPages: [
         GetPage(name: '/onboarding', page: () => const OnboardingScreen()),
         GetPage(name: '/login', page: () => const LoginScreen()),
+        GetPage(name: '/friends', page: () => const FriendsScreen()),
+        GetPage(name: '/profile', page: () => const ProfileScreen()),
         GetPage(name: '/signup', page: () => const SignUpScreen()),
         GetPage(
           name: '/forgot-password',

@@ -43,7 +43,22 @@ class SyncService with WidgetsBindingObserver {
     );
     _authSubscription = _auth.authStateChanges().listen(
       (user) {
-        if (user != null) _scheduleSync();
+        if (user != null) {
+          unawaited(
+            _database.syncCurrentUserProfile().catchError((
+              Object error,
+              StackTrace stackTrace,
+            ) {
+              developer.log(
+                'Signed-in profile sync failed.',
+                name: 'HisabMate.sync',
+                error: error,
+                stackTrace: stackTrace,
+              );
+            }),
+          );
+          _scheduleSync();
+        }
       },
       onError: (Object error, StackTrace stackTrace) {
         developer.log(

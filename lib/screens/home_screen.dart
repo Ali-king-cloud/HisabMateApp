@@ -425,10 +425,18 @@ class HomeScreen extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
               navIcon(Icons.home, green),
-              navIcon(Icons.people_outline, Colors.grey),
+              navIcon(
+                Icons.people_outline,
+                Colors.grey,
+                onTap: () => Get.toNamed('/friends'),
+              ),
               const SizedBox(width: 45),
               navIcon(Icons.notifications_none, Colors.grey),
-              navIcon(Icons.person_outline, Colors.grey),
+              navIcon(
+                Icons.person_outline,
+                Colors.grey,
+                onTap: () => Get.toNamed('/profile'),
+              ),
             ],
           ),
         ),
@@ -512,9 +520,9 @@ class HomeScreen extends StatelessWidget {
   }
 
   // Navigation Icon
-  static Widget navIcon(IconData icon, Color color) {
+  static Widget navIcon(IconData icon, Color color, {VoidCallback? onTap}) {
     return IconButton(
-      onPressed: () {},
+      onPressed: onTap ?? () {},
       icon: Icon(icon, color: color, size: 23),
     );
   }
