@@ -1,6 +1,6 @@
 import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
+// import 'package:flutter/material.dart';        // ✅ FIX #1
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:get/get.dart';
 
@@ -13,9 +13,9 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen> {
   static const _splashImages = [
-    'lib/assets/splash_screen1.png',
-    'lib/assets/splash_screen2.jpeg',
-    'lib/assets/splash_screen3.png',
+    'assets/splash_screen1.png',
+    'assets/splash_screen2.jpeg',
+    'assets/splash_screen3.png',
   ];
 
   int _currentIndex = 0;
@@ -34,6 +34,7 @@ class _SplashScreenState extends State<SplashScreen> {
     });
 
     _navigationTimer = Timer(const Duration(seconds: 3), () {
+      _cycleTimer?.cancel();                       // ✅ FIX #2
       if (!mounted) return;
 
       final user = FirebaseAuth.instance.currentUser;
@@ -129,10 +130,15 @@ class _SplashScreenState extends State<SplashScreen> {
             child: Stack(
               clipBehavior: Clip.none,
               children: [
-                const Icon(
-                  Icons.account_balance_wallet,
-                  size: 130,
-                  color: Color(0xFF006400),
+                Image.asset(
+                  'assets/splash_screen1.png',
+                  width: 120,
+                  height: 120,
+                  errorBuilder: (_, __, ___) => const Icon(   // ✅ FIX #1b
+                    Icons.account_balance_wallet,
+                    size: 120,
+                    color: Color(0xFF006400),
+                  ),
                 ),
                 Positioned(
                   right: -12,

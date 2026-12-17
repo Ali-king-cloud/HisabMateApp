@@ -37,7 +37,6 @@ dependencies:
   firebase_core: ^5.2.0
   firebase_auth: ^7.1.0
   get: ^4.7.2
-
   material_ui: any
   google_sign_in: ^7.2.0
   cloud_firestore: ^7.2.0
@@ -70,8 +69,12 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
+
   assets:
-    - lib/assets/
+    - assets/splash_screen1.png
+    - assets/splash_screen2.jpeg
+    - assets/splash_screen3.png
+
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images
