@@ -322,6 +322,25 @@ class _LoginScreenState extends State<LoginScreen> {
 
                     const SizedBox(height: 16),
 
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: OutlinedButton.icon(
+                        onPressed: () => Get.offAllNamed('/demo'),
+                        icon: const Icon(Icons.play_circle_outline),
+                        label: const Text('Explore demo mode'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF08785D),
+                          side: const BorderSide(color: Color(0xFF10B981)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    const SizedBox(height: 16),
+
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [

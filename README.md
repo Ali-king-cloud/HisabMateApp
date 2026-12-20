@@ -358,6 +358,10 @@ flutter analyze
 flutter test
 ```
 
+### Try Demo Mode
+
+From the sign-in screen, choose **Explore demo mode** to open the app without an account. Demo mode includes sample shared bills, debts, and borrowed items; you can add an expense, record a repayment, and mark items returned. All changes are temporary, stored only in the open demo session, and never reach Firebase. Use **Reset** to restore the sample data or the exit icon to return to sign-in.
+
 ### Included Tests
 
 | Test File | Scope |
@@ -365,6 +369,7 @@ flutter test
 | `test/authentication_form_test.dart` | Authentication form validation & flows |
 | `test/data_models_test.dart` | Serialization & behavior of app models |
 | `test/shared_expenses_controller_test.dart` | Shared expenses controller logic |
+| `test/demo_mode_screen_test.dart` | Demo sample data & repayment interaction |
 | `test/widget_test.dart` | Widget rendering checks |
 
 ---
