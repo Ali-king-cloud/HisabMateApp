@@ -17,6 +17,7 @@ import 'database/firestore_database.dart';
 import 'database/sqflite_initializer.dart';
 import 'database/sync_service.dart';
 import 'firebase_options.dart';
+import 'screens/demo_mode_screen.dart';
 import 'screens/forgot_password_screen.dart';
 import 'screens/friends_screen.dart';
 import 'screens/home_screen.dart';
@@ -72,6 +73,7 @@ class HisabMateApp extends StatelessWidget {
       getPages: [
         GetPage(name: '/onboarding', page: () => const OnboardingScreen()),
         GetPage(name: '/login', page: () => const LoginScreen()),
+        GetPage(name: '/demo', page: () => const DemoModeScreen()),
         GetPage(name: '/friends', page: () => const FriendsScreen()),
         GetPage(name: '/profile', page: () => const ProfileScreen()),
         GetPage(name: '/signup', page: () => const SignUpScreen()),
