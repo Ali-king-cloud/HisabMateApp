@@ -204,6 +204,7 @@ Records repayments made inside a group to settle shared expense balances.
 | `toMemberId` | `string` | Yes | Creditor `memberId` who received |
 | `toName` | `string` | Yes | Creditor display name |
 | `amount` | `number` | Yes | Settled amount |
+| `currency` | `string` | Yes | Currency used by the expense group |
 | `paymentMethod` | `string` | No | `"cash"` \| `"bank_transfer"` \| `"easypaisa"` \| `"jazzcash"` \| `"other"` |
 | `note` | `string \| null` | No | Optional note |
 | `settledAt` | `timestamp` | Yes | When settlement occurred |

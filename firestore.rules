@@ -411,8 +411,34 @@ service cloud.firestore {
       match /settlements/{settlementId} {
         allow read: if isGroupMember(groupId);
         allow create: if isGroupMember(groupId)
+          && request.resource.data.keys().hasOnly([
+            'settlementId',
+            'fromMemberId',
+            'fromName',
+            'toMemberId',
+            'toName',
+            'amount',
+            'currency',
+            'paymentMethod',
+            'note',
+            'settledAt',
+            'recordedByUid'
+          ])
           && request.resource.data.recordedByUid == request.auth.uid
           && request.resource.data.settlementId == settlementId
+          && request.resource.data.fromMemberId is string
+          && request.resource.data.fromName is string
+          && request.resource.data.toMemberId is string
+          && request.resource.data.toName is string
+          && request.resource.data.fromMemberId != request.resource.data.toMemberId
+          && exists(
+            /databases/$(database)/documents/groups/$(groupId)/members/$(request.resource.data.fromMemberId)
+          )
+          && exists(
+            /databases/$(database)/documents/groups/$(groupId)/members/$(request.resource.data.toMemberId)
+          )
+          && request.resource.data.currency is string
+          && request.resource.data.paymentMethod is string
           && request.resource.data.amount is number
           && request.resource.data.amount > 0;
         allow update, delete: if isGroupCreator(groupId);

@@ -20,8 +20,8 @@ import 'firebase_options.dart';
 import 'screens/demo_mode_screen.dart';
 import 'screens/forgot_password_screen.dart';
 import 'screens/friends_screen.dart';
-import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
+import 'screens/main_shell_screen.dart';
 import 'screens/onboarding_screen.dart';
 import 'screens/profile_screen.dart';
 import 'screens/signup_screen.dart';
@@ -81,7 +81,7 @@ class HisabMateApp extends StatelessWidget {
           name: '/forgot-password',
           page: () => const ForgotPasswordScreen(),
         ),
-        GetPage(name: '/home', page: () => const HomeScreen()),
+        GetPage(name: '/home', page: () => const MainShellScreen()),
       ],
     );
   }

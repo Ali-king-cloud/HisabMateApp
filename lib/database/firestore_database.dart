@@ -110,6 +110,44 @@ class FirestoreDatabase {
     await batch.commit();
   }
 
+  Future<void> updateUserSettings({
+    required String displayName,
+    required String? phoneNumber,
+  }) async {
+    final uid = requiredUid;
+    final currentUser = FirebaseAuth.instance.currentUser!;
+    final name = displayName.trim();
+    if (name.isEmpty) {
+      throw ArgumentError('A display name is required.');
+    }
+
+    await currentUser.updateDisplayName(name);
+    final batch = _firestore.batch()
+      ..set(userRef(uid), <String, dynamic>{
+        'displayName': name,
+        'phoneNumber': phoneNumber?.trim().isNotEmpty == true
+            ? phoneNumber!.trim()
+            : FieldValue.delete(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+
+    final canDiscoverUser =
+        currentUser.emailVerified ||
+        currentUser.providerData.any(
+          (provider) => provider.providerId != 'password',
+        );
+    if (canDiscoverUser) {
+      batch.set(_firestore.collection('userDirectory').doc(uid), <String, dynamic>{
+        'uid': uid,
+        'displayName': name,
+        'nameLower': name.toLowerCase(),
+        'photoUrl': currentUser.photoURL,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  }
+
   Future<void> syncCurrentUserProfile() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;

@@ -11,6 +11,7 @@ import '../widgets/summary_card.dart';
 import 'borrowed_items_screen.dart';
 import 'debt_tracking_screen.dart';
 import 'shared_expenses_screen.dart';
+import 'notifications_screen.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
@@ -118,7 +119,18 @@ class HomeScreen extends StatelessWidget {
                         icon: const Icon(Icons.receipt_long),
                         tooltip: 'Shared Expenses',
                       ),
-                      const Icon(Icons.notifications_none),
+                      IconButton(
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute<void>(
+                              builder: (context) => const NotificationsScreen(),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.notifications_none),
+                        tooltip: 'Reminders',
+                      ),
                       IconButton(
                         onPressed: () async {
                           final shouldLogout = await showDialog<bool>(
@@ -412,35 +424,7 @@ class HomeScreen extends StatelessWidget {
         },
         child: const Icon(Icons.add, size: 30),
       ),
-      floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
-
-      // Bottom Navigation
-      bottomNavigationBar: BottomAppBar(
-        color: Colors.white,
-        shape: const CircularNotchedRectangle(),
-        notchMargin: 8,
-        child: SizedBox(
-          height: 55,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: [
-              navIcon(Icons.home, green),
-              navIcon(
-                Icons.people_outline,
-                Colors.grey,
-                onTap: () => Get.toNamed('/friends'),
-              ),
-              const SizedBox(width: 45),
-              navIcon(Icons.notifications_none, Colors.grey),
-              navIcon(
-                Icons.person_outline,
-                Colors.grey,
-                onTap: () => Get.toNamed('/profile'),
-              ),
-            ],
-          ),
-        ),
-      ),
+      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
     );
   }
 
@@ -519,11 +503,4 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
-  // Navigation Icon
-  static Widget navIcon(IconData icon, Color color, {VoidCallback? onTap}) {
-    return IconButton(
-      onPressed: onTap ?? () {},
-      icon: Icon(icon, color: color, size: 23),
-    );
-  }
 }

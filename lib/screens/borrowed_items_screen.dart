@@ -9,8 +9,13 @@ import '../models/borrowed_item_model.dart';
 /// overdue alerts, and provides a one-click "Wapis Mil Gayi" / Return action.
 class BorrowedItemsScreen extends StatefulWidget {
   final String initialFilter;
+  final bool showBackButton;
 
-  const BorrowedItemsScreen({super.key, this.initialFilter = 'all'});
+  const BorrowedItemsScreen({
+    super.key,
+    this.initialFilter = 'all',
+    this.showBackButton = true,
+  });
 
   @override
   State<BorrowedItemsScreen> createState() => _BorrowedItemsScreenState();
@@ -601,10 +606,13 @@ class _BorrowedItemsScreenState extends State<BorrowedItemsScreen> {
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.black),
-          onPressed: () => Navigator.pop(context),
-        ),
+        automaticallyImplyLeading: widget.showBackButton,
+        leading: widget.showBackButton
+            ? IconButton(
+                icon: const Icon(Icons.arrow_back, color: Colors.black),
+                onPressed: () => Navigator.pop(context),
+              )
+            : null,
         title: const Text(
           'Borrowed Items',
           style: TextStyle(
