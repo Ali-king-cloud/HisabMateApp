@@ -19,4 +19,14 @@ class DashboardController extends GetxController {
   }) {
     return _database.watchActivities(limit: limit);
   }
+
+  Future<void> updateUserSettings({
+    required String displayName,
+    required String? phoneNumber,
+  }) {
+    return _database.updateUserSettings(
+      displayName: displayName,
+      phoneNumber: phoneNumber,
+    );
+  }
 }

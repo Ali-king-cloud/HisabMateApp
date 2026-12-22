@@ -200,6 +200,21 @@ class ProfileScreen extends StatelessWidget {
                         ],
                       ),
                     ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: () => _editProfileSettings(
+                        context,
+                        dashboardController,
+                        name,
+                        phone,
+                      ),
+                      icon: const Icon(Icons.edit_outlined),
+                      label: const Text('Edit profile'),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(48),
+                        foregroundColor: green,
+                      ),
+                    ),
                     const SizedBox(height: 24),
                     const _SectionTitle(
                       title: 'Security',
@@ -275,6 +290,82 @@ class ProfileScreen extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _editProfileSettings(
+    BuildContext context,
+    DashboardController controller,
+    String displayName,
+    String? phoneNumber,
+  ) async {
+    final nameController = TextEditingController(text: displayName);
+    final phoneController = TextEditingController(text: phoneNumber ?? '');
+    final formKey = GlobalKey<FormState>();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Edit profile'),
+        content: SingleChildScrollView(
+          child: Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  controller: nameController,
+                  decoration: const InputDecoration(
+                    labelText: 'Display name',
+                  ),
+                  validator: (value) => value?.trim().isNotEmpty == true
+                      ? null
+                      : 'Enter your name.',
+                ),
+                TextFormField(
+                  controller: phoneController,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: 'Phone number (optional)',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              if (!formKey.currentState!.validate()) return;
+              try {
+                await controller.updateUserSettings(
+                  displayName: nameController.text,
+                  phoneNumber: phoneController.text,
+                );
+                if (dialogContext.mounted) {
+                  Navigator.pop(dialogContext, true);
+                }
+              } catch (error) {
+                if (!dialogContext.mounted) return;
+                ScaffoldMessenger.of(dialogContext).showSnackBar(
+                  SnackBar(content: Text('Could not update profile: $error')),
+                );
+              }
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    nameController.dispose();
+    phoneController.dispose();
+    if (saved == true && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Profile updated')),
+      );
+    }
   }
 
   Widget _profileHeader({

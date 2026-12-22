@@ -10,8 +10,13 @@ import '../models/debt_model.dart';
 /// including full and partial installment repayments ("Qiston Mein Wapsi").
 class DebtTrackingScreen extends StatefulWidget {
   final String initialFilter;
+  final bool showBackButton;
 
-  const DebtTrackingScreen({super.key, this.initialFilter = 'all'});
+  const DebtTrackingScreen({
+    super.key,
+    this.initialFilter = 'all',
+    this.showBackButton = true,
+  });
 
   @override
   State<DebtTrackingScreen> createState() => _DebtTrackingScreenState();
@@ -827,10 +832,13 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.black),
-          onPressed: () => Navigator.pop(context),
-        ),
+        automaticallyImplyLeading: widget.showBackButton,
+        leading: widget.showBackButton
+            ? IconButton(
+                icon: const Icon(Icons.arrow_back, color: Colors.black),
+                onPressed: () => Navigator.pop(context),
+              )
+            : null,
         title: const Text(
           'Debt Tracker',
           style: TextStyle(

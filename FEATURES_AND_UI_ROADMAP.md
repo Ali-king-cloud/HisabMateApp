@@ -1,21 +1,20 @@
 # HisabMate — UI Enhancement & Stand-Out Features Roadmap
 
-This guide explains how we can upgrade **HisabMate** from its current starter state into a polished, stand-out smart expense, debt, and borrowed-items manager. Every idea is explained in **Easy Terms** (what the user experiences) and **Technical Terms** (how it is built in Flutter & Firebase).
+This guide tracks the implemented HisabMate core and the remaining opportunities to evolve it beyond MVP. Feature status should be checked against the application code.
 
 ---
 
-## 1. Where the App Stands Right Now
+## 1. Current Implementation Status
 
-Based on the current project files:
-- **Working Authentication:** `SplashScreen`, `OnboardingScreen`, `LoginScreen`, `SignUpScreen`, and `ForgotPasswordScreen` are connected to `firebase_auth`.
-- **In-Memory Shared Expenses:** `SharedExpensesScreen` and `AddExpenseScreen` let you add group members and split expenses equally, but data lives only in local lists (`members` and `expenses`) and disappears when you leave the screen or restart the app.
-- **Static Home Dashboard:** `HomeScreen` currently shows hardcoded placeholder values (`"Hello, Ahmad"`, `"PKR 25,000"`, `"Green"`/`"Red"` card labels, and static activity rows) and non-working bottom navigation buttons.
-- **Empty Placeholder Files Ready to Build:**
-  - `lib/screens/debt_tracking_screen.dart`
-  - `lib/screens/borrowed_items_screen.dart`
-  - `lib/widgets/summary_card.dart`
-  - `lib/widgets/activity_card.dart`
-  - *(Note: `lib/firebase_core.dart` is currently an empty 0-byte file that should be removed so it doesn't cause confusion with `package:firebase_core/firebase_core.dart`.)*
+The current app already includes Firebase authentication, Firestore-backed groups and personal records, SQLite-backed pending writes, debt repayment tracking, borrowed-item tracking, friend connections, and a live dashboard. The following MVP upgrades are now implemented:
+
+- **Main navigation:** `MainShellScreen` keeps Home, Groups, Debts, Items, Friends, and Profile in a persistent tab shell.
+- **Expense details and splitting:** expenses can be categorized and dated, and split equally, by exact amounts, or by percentages with total validation.
+- **Group settlement tracking:** the group ledger derives member balances from expenses and prior settlements, suggests transfers, and records confirmed payments.
+- **Profile editing:** users can update their display name and phone number.
+- **In-app reminders:** the home reminder action lists enabled debt due dates and item return dates that are overdue or due within seven days.
+
+Still recommended for the next release: edit/delete shared expenses with safe aggregate updates, dark mode, multi-currency support with conversion, actual scheduled/push reminders, account deletion, richer sync status and retry controls, and expanded Firebase Emulator/widget coverage. Analytics, PDF export, and receipt OCR remain optional follow-on features.
 
 ---
 
@@ -49,11 +48,11 @@ Based on the current project files:
 - **Easy Terms:** When you lend or borrow money, people often pay it back in parts (e.g., PKR 3,000 today, PKR 2,000 next week). You can log every partial payment, see a progress bar of how much is paid vs. remaining, and tap **Settle Up** when it reaches zero.
 - **Technical Terms:** Store each debt document with `totalAmount`, `paidAmount`, `direction` (`lent` | `borrowed`), `dueDate`, and a `repayments` history array/subcollection. Use Firestore transactions (`runTransaction`) when recording a repayment to atomically increment `paidAmount` and flip `status` to `settled` when `paidAmount >= totalAmount`.
 
-### Feature 3: Smart "Who Owes Whom" Debt Simplification
-- **Easy Terms:** In a group trip or hostel flat, people constantly pay for each other. Instead of 10 confusing back-and-forth payments, HisabMate automatically calculates the **minimum number of transfers** needed so everyone is settled fairly.
+### Feature 3: Smart "Who Owes Whom" Debt Simplification — Implemented
+- **Easy Terms:** In a group trip or hostel flat, people constantly pay for each other. HisabMate calculates net balances and suggests a reduced set of transfers so everyone can settle fairly.
 - **Technical Terms:** Implement a greedy net-balance settlement algorithm in `lib/services/debt_simplifier.dart`: compute each member's net balance (`totalPaid - totalShare`), separate creditors (`> 0`) and debtors (`< 0`), and match largest creditor with largest debtor in $O(N \log N)$ time to produce a clean `List<SettlementSuggestion>`.
 
-### Feature 4: Flexible Expense Splitting (`add_expense_screen.dart`)
+### Feature 4: Flexible Expense Splitting (`add_expense_screen.dart`) — Implemented
 - **Easy Terms:** Not every bill is split 50/50. Choose whether to split **Equally**, by **Exact PKR Amounts**, or by **Percentages** (e.g., 60% / 40%), and add **Categories** (Food, Rent, Shopping, Transport, Utilities) and dates.
 - **Technical Terms:** Introduce a `SplitType` enum (`equal`, `exact`, `percentage`) and `ExpenseCategory` enum with icons/colors in `AddExpenseScreen`. Maintain per-participant `TextEditingController`s with live validation ensuring exact splits sum to `totalAmount` (within `0.01` tolerance) and percentage splits sum to `100%`.
 

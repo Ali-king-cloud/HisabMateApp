@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../controllers/shared_expenses_controller.dart';
@@ -7,11 +8,13 @@ import '../models/group_member_model.dart';
 class AddExpenseScreen extends StatefulWidget {
   final List<GroupMemberModel> availableMembers;
   final SharedExpensesController controller;
+  final String currency;
 
   const AddExpenseScreen({
     super.key,
     required this.availableMembers,
     required this.controller,
+    this.currency = 'PKR',
   });
 
   @override
@@ -25,8 +28,12 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
   final amountController = TextEditingController();
 
   String? selectedPayerId;
+  String splitType = 'equal';
+  String category = 'other';
+  DateTime expenseDate = DateTime.now();
 
   final Set<String> selectedMembers = <String>{};
+  final Map<String, String> splitValueInputs = <String, String>{};
 
   @override
   void initState() {
@@ -88,16 +95,27 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
       return;
     }
 
-    final expenseData = widget.controller.createExpense(
-      title: title,
-      amount: amount,
-      payer: payer,
-      participants: widget.availableMembers
-          .where((member) => selectedMembers.contains(member.memberId))
-          .toList(),
-    );
+    try {
+      final expenseData = widget.controller.createExpense(
+        title: title,
+        amount: amount,
+        payer: payer,
+        currency: widget.currency,
+        participants: widget.availableMembers
+            .where((member) => selectedMembers.contains(member.memberId))
+            .toList(),
+        splitType: splitType,
+        splitValues: splitValueInputs.map(
+          (key, value) => MapEntry(key, double.tryParse(value.trim()) ?? -1),
+        ),
+        category: category,
+        date: expenseDate,
+      );
 
-    Navigator.pop<ExpenseModel>(context, expenseData);
+      Navigator.pop<ExpenseModel>(context, expenseData);
+    } on ArgumentError catch (error) {
+      showMessage(error.message.toString());
+    }
   }
 
   @override
@@ -109,6 +127,9 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
     final share = amount != null && selectedMembers.isNotEmpty
         ? amount / selectedMembers.length
         : 0.0;
+    final selectedParticipants = widget.availableMembers
+        .where((member) => selectedMembers.contains(member.memberId))
+        .toList();
 
     return Scaffold(
       backgroundColor: const Color(0xFFF7F9FC),
@@ -162,9 +183,54 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
               onChanged: (_) {
                 setState(() {});
               },
-              decoration: inputDecoration('Enter amount in PKR'),
+              decoration: inputDecoration('Enter amount in ${widget.currency}'),
             ),
 
+            const SizedBox(height: 16),
+
+            const Text(
+              'Category',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 7),
+            DropdownButtonFormField<String>(
+              initialValue: category,
+              decoration: inputDecoration('Select category'),
+              items: const <DropdownMenuItem<String>>[
+                DropdownMenuItem(value: 'food', child: Text('Food & dining')),
+                DropdownMenuItem(value: 'rent', child: Text('Rent & housing')),
+                DropdownMenuItem(value: 'transport', child: Text('Transport')),
+                DropdownMenuItem(value: 'shopping', child: Text('Shopping')),
+                DropdownMenuItem(value: 'utilities', child: Text('Utilities')),
+                DropdownMenuItem(value: 'other', child: Text('Other')),
+              ],
+              onChanged: (value) {
+                if (value != null) setState(() => category = value);
+              },
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Expense date',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 7),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final picked = await showDatePicker(
+                  context: context,
+                  initialDate: expenseDate,
+                  firstDate: DateTime(2000),
+                  lastDate: DateTime.now().add(const Duration(days: 365)),
+                );
+                if (picked != null) setState(() => expenseDate = picked);
+              },
+              icon: const Icon(Icons.calendar_today_outlined),
+              label: Text(
+                '${expenseDate.day.toString().padLeft(2, '0')}/'
+                '${expenseDate.month.toString().padLeft(2, '0')}/'
+                '${expenseDate.year}',
+              ),
+            ),
             const SizedBox(height: 16),
 
             const Text('Payer', style: TextStyle(fontWeight: FontWeight.w600)),
@@ -204,6 +270,28 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
 
             const SizedBox(height: 12),
 
+            DropdownButtonFormField<String>(
+              initialValue: splitType,
+              decoration: inputDecoration('How should it be split?'),
+              items: const <DropdownMenuItem<String>>[
+                DropdownMenuItem(value: 'equal', child: Text('Split equally')),
+                DropdownMenuItem(value: 'exact', child: Text('Exact amounts')),
+                DropdownMenuItem(
+                  value: 'percentage',
+                  child: Text('Percentages'),
+                ),
+              ],
+              onChanged: (value) {
+                if (value != null) {
+                  setState(() {
+                    splitType = value;
+                    splitValueInputs.clear();
+                  });
+                }
+              },
+            ),
+            const SizedBox(height: 12),
+
             // Members received from Shared Expenses screen.
             ...widget.availableMembers.map((member) {
               final memberId = member.memberId!;
@@ -215,28 +303,63 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: CheckboxListTile(
-                  activeColor: green,
-                  value: isSelected,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: Text(
-                    member.name,
-                    style: const TextStyle(fontSize: 14),
-                  ),
-                  secondary: CircleAvatar(
-                    radius: 16,
-                    backgroundColor: green.withValues(alpha: 0.1),
-                    child: const Icon(Icons.person, size: 19, color: green),
-                  ),
-                  onChanged: (value) {
-                    setState(() {
-                      if (value == true) {
-                        selectedMembers.add(memberId);
-                      } else {
-                        selectedMembers.remove(memberId);
-                      }
-                    });
-                  },
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CheckboxListTile(
+                      activeColor: green,
+                      value: isSelected,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      title: Text(
+                        member.name,
+                        style: const TextStyle(fontSize: 14),
+                      ),
+                      secondary: CircleAvatar(
+                        radius: 16,
+                        backgroundColor: green.withValues(alpha: 0.1),
+                        child: const Icon(
+                          Icons.person,
+                          size: 19,
+                          color: green,
+                        ),
+                      ),
+                      onChanged: (value) {
+                        setState(() {
+                          if (value == true) {
+                            selectedMembers.add(memberId);
+                          } else {
+                            selectedMembers.remove(memberId);
+                            splitValueInputs.remove(memberId);
+                          }
+                        });
+                      },
+                    ),
+                    if (isSelected && splitType != 'equal')
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                        child: TextFormField(
+                          key: ValueKey('$splitType-$memberId'),
+                          initialValue: splitValueInputs[memberId] ?? '',
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          inputFormatters: <TextInputFormatter>[
+                            FilteringTextInputFormatter.allow(
+                              RegExp(r'^\d*\.?\d{0,2}'),
+                            ),
+                          ],
+                          decoration: inputDecoration(
+                            splitType == 'exact'
+                                ? 'Share amount (${widget.currency})'
+                                : 'Share percentage (%)',
+                          ),
+                          onChanged: (value) {
+                            splitValueInputs[memberId] = value;
+                            setState(() {});
+                          },
+                        ),
+                      ),
+                  ],
                 ),
               );
             }),
@@ -265,13 +388,53 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
 
                   const SizedBox(height: 5),
 
-                  Text(
-                    'Each Member Share: PKR ${share.toStringAsFixed(2)}',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: green,
+                  if (splitType == 'equal')
+                    Text(
+                      'Each Member Share: ${widget.currency} '
+                      '${share.toStringAsFixed(2)}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: green,
+                      ),
+                    )
+                  else
+                    ...selectedParticipants.map((member) {
+                      final value =
+                          double.tryParse(
+                            splitValueInputs[member.memberId] ?? '',
+                          ) ??
+                          0;
+                      final memberShare = splitType == 'exact'
+                          ? value
+                          : (amount ?? 0) * value / 100;
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          '${member.name}: ${widget.currency} ${memberShare.toStringAsFixed(2)}',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: green,
+                          ),
+                        ),
+                      );
+                    }),
+                  if (splitType == 'percentage')
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        'Percent assigned: '
+                        '${selectedParticipants.fold<double>(
+                          0,
+                          (sum, member) =>
+                              sum +
+                              (double.tryParse(
+                                    splitValueInputs[member.memberId] ?? '',
+                                  ) ??
+                                  0),
+                        ).toStringAsFixed(2)}%',
+                        style: const TextStyle(fontSize: 12),
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),
