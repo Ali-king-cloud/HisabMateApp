@@ -834,12 +834,16 @@ class FirestoreDatabase {
 
   Stream<QuerySnapshot<Map<String, dynamic>>> watchNotifications({
     bool unreadOnly = false,
+    int limit = 50,
   }) {
+    if (limit <= 0) {
+      throw ArgumentError.value(limit, 'limit', 'Must be greater than zero.');
+    }
     Query<Map<String, dynamic>> query = _privateCollection('notifications');
     if (unreadOnly) {
       query = query.where('isRead', isEqualTo: false);
     }
-    return query.orderBy('createdAt', descending: true).snapshots();
+    return query.orderBy('createdAt', descending: true).limit(limit).snapshots();
   }
 
   Future<void> markNotificationRead(String notificationId) {
@@ -1167,6 +1171,12 @@ class FirestoreDatabase {
       final expenseRef = groupRef.collection('expenses').doc(write.documentId);
       final data = Map<String, dynamic>.from(write.payload)..remove('groupId');
       _restoreDateFields(data, const <String>['date']);
+      data['participantMemberIds'] ??=
+          (data['participants'] as List? ?? const <dynamic>[])
+              .whereType<Map>()
+              .map((participant) => participant['memberId'])
+              .whereType<String>()
+              .toList();
       await _firestore.runTransaction((transaction) async {
         final groupSnapshot = await transaction.get(groupRef);
         final expenseSnapshot = await transaction.get(expenseRef);
@@ -1174,6 +1184,19 @@ class FirestoreDatabase {
           throw StateError('Group $groupId does not exist on Firestore.');
         }
         if (expenseSnapshot.exists) return;
+
+        final participantIds = <String>{
+          ...(data['participantMemberIds'] as List).whereType<String>(),
+          write.uid,
+          if (data['payerMemberId'] is String)
+            data['payerMemberId'] as String,
+        };
+        final memberSnapshots = <String, DocumentSnapshot<Map<String, dynamic>>>{};
+        for (final memberId in participantIds) {
+          final memberRef = groupRef.collection('members').doc(memberId);
+          memberSnapshots[memberId] = await transaction.get(memberRef);
+        }
+
         final now = FieldValue.serverTimestamp();
         transaction.set(expenseRef, <String, dynamic>{
           ...data,
@@ -1188,6 +1211,56 @@ class FirestoreDatabase {
           'lastExpenseId': write.documentId,
           'updatedAt': now,
         });
+
+        final participants = data['participants'] as List? ?? const [];
+        final sharesByMemberId = <String, num>{
+          for (final participant in participants.whereType<Map>())
+            if (participant['memberId'] is String &&
+                participant['share'] is num)
+              participant['memberId'] as String: participant['share'] as num,
+        };
+        final groupName = groupSnapshot.data()?['name']?.toString() ?? 'Group';
+        final expenseTitle = data['title']?.toString() ?? 'Shared expense';
+        final currency = data['currency']?.toString() ?? 'PKR';
+        final senderName =
+            memberSnapshots[write.uid]?.data()?['name']?.toString() ??
+            'A group member';
+        for (final entry in memberSnapshots.entries) {
+          final memberData = entry.value.data();
+          final linkedUid = memberData?['linkedUid'] as String?;
+          if (!entry.value.exists ||
+              linkedUid == null ||
+              linkedUid == write.uid ||
+              !sharesByMemberId.containsKey(entry.key)) {
+            continue;
+          }
+          final notificationRef = userRef(linkedUid)
+              .collection('notifications')
+              .doc('group_expense_${write.documentId}');
+          final share = sharesByMemberId[entry.key];
+          final amountText = share == null
+              ? ''
+              : ' Your share: $currency ${share.toStringAsFixed(2)}.';
+          transaction.set(notificationRef, <String, dynamic>{
+            'notificationId': notificationRef.id,
+            'type': 'shared_expense',
+            'title': 'New shared expense',
+            'body': '$senderName added '
+                '"$expenseTitle" in $groupName.$amountText',
+            'groupId': groupId,
+            'expenseId': write.documentId,
+            'groupName': groupName,
+            'expenseTitle': expenseTitle,
+            'amount': data['amount'],
+            'currency': currency,
+            'share': share,
+            'senderUid': write.uid,
+            'senderName': senderName,
+            'recipientUid': linkedUid,
+            'isRead': false,
+            'createdAt': now,
+          });
+        }
       });
       return;
     }

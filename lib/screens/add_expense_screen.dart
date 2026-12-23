@@ -6,12 +6,14 @@ import '../models/expense_model.dart';
 import '../models/group_member_model.dart';
 
 class AddExpenseScreen extends StatefulWidget {
+  final String groupId;
   final List<GroupMemberModel> availableMembers;
   final SharedExpensesController controller;
   final String currency;
 
   const AddExpenseScreen({
     super.key,
+    required this.groupId,
     required this.availableMembers,
     required this.controller,
     this.currency = 'PKR',
@@ -34,6 +36,12 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
 
   final Set<String> selectedMembers = <String>{};
   final Map<String, String> splitValueInputs = <String, String>{};
+  final List<GroupMemberModel> additionalMembers = <GroupMemberModel>[];
+
+  List<GroupMemberModel> get allMembers => <GroupMemberModel>[
+    ...widget.availableMembers,
+    ...additionalMembers,
+  ];
 
   @override
   void initState() {
@@ -54,6 +62,65 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
   void showMessage(String message) {
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> addManualMember() async {
+    final nameController = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Add a person by name'),
+        content: TextField(
+          controller: nameController,
+          autofocus: true,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(
+            labelText: 'Person name',
+            hintText: 'They do not need a HisabMate account',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.pop(dialogContext, nameController.text.trim()),
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+    nameController.dispose();
+    if (name == null || !mounted) return;
+    final cleanName = name.trim();
+    if (cleanName.isEmpty) {
+      showMessage('Enter a name to add this person.');
+      return;
+    }
+    if (allMembers.any(
+      (member) => member.name.trim().toLowerCase() == cleanName.toLowerCase(),
+    )) {
+      showMessage('That person is already in this group.');
+      return;
+    }
+    try {
+      final memberId = await widget.controller.addMember(
+        widget.groupId,
+        cleanName,
+      );
+      if (!mounted) return;
+      setState(() {
+        additionalMembers.add(
+          GroupMemberModel(memberId: memberId, name: cleanName),
+        );
+        selectedMembers.add(memberId);
+      });
+    } catch (error) {
+      if (!mounted) return;
+      showMessage('Could not add person to this group: $error');
+    }
   }
 
   void saveExpense() {
@@ -84,7 +151,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
     }
 
     GroupMemberModel? payer;
-    for (final member in widget.availableMembers) {
+    for (final member in allMembers) {
       if (member.memberId == selectedPayerId) {
         payer = member;
         break;
@@ -101,7 +168,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
         amount: amount,
         payer: payer,
         currency: widget.currency,
-        participants: widget.availableMembers
+        participants: allMembers
             .where((member) => selectedMembers.contains(member.memberId))
             .toList(),
         splitType: splitType,
@@ -127,7 +194,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
     final share = amount != null && selectedMembers.isNotEmpty
         ? amount / selectedMembers.length
         : 0.0;
-    final selectedParticipants = widget.availableMembers
+    final selectedParticipants = allMembers
         .where((member) => selectedMembers.contains(member.memberId))
         .toList();
 
@@ -241,7 +308,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
               initialValue: selectedPayerId,
               isExpanded: true,
               decoration: inputDecoration('Select who paid'),
-              items: widget.availableMembers.map((member) {
+              items: allMembers.map((member) {
                 return DropdownMenuItem<String>(
                   value: member.memberId,
                   child: Text(member.name),
@@ -256,15 +323,26 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
 
             const SizedBox(height: 20),
 
-            const Text(
-              'Select Participants',
-              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Select Participants',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: addManualMember,
+                  icon: const Icon(Icons.person_add_alt_1, size: 18),
+                  label: const Text('Add by name'),
+                ),
+              ],
             ),
 
             const SizedBox(height: 5),
 
             const Text(
-              'Choose the members who will share this expense.',
+              'Choose group members, or add someone by name. People without an account are saved for your records only.',
               style: TextStyle(color: Colors.grey, fontSize: 12),
             ),
 
@@ -293,7 +371,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
             const SizedBox(height: 12),
 
             // Members received from Shared Expenses screen.
-            ...widget.availableMembers.map((member) {
+            ...allMembers.map((member) {
               final memberId = member.memberId!;
               final isSelected = selectedMembers.contains(memberId);
 
@@ -314,11 +392,17 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
                         member.name,
                         style: const TextStyle(fontSize: 14),
                       ),
+                      subtitle: Text(
+                        member.linkedUid == null
+                            ? 'Name-only record'
+                            : 'HisabMate account · will be notified',
+                        style: const TextStyle(fontSize: 11),
+                      ),
                       secondary: CircleAvatar(
                         radius: 16,
                         backgroundColor: green.withValues(alpha: 0.1),
                         child: const Icon(
-                          Icons.person,
+                          Icons.person_outline,
                           size: 19,
                           color: green,
                         ),

@@ -93,6 +93,10 @@ class ExpenseModel {
     'participants': participants
         .map((participant) => participant.toMap())
         .toList(),
+    'participantMemberIds': participants
+        .map((participant) => participant.memberId)
+        .whereType<String>()
+        .toList(),
     if (date != null) 'date': date,
     if (notes != null) 'notes': notes,
     'status': status,

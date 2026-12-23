@@ -128,8 +128,52 @@ class HomeScreen extends StatelessWidget {
                             ),
                           );
                         },
-                        icon: const Icon(Icons.notifications_none),
-                        tooltip: 'Reminders',
+                        icon: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                          stream: dashboardController.watchNotifications(
+                            unreadOnly: true,
+                          ),
+                          builder: (context, snapshot) {
+                            final unreadCount =
+                                snapshot.data?.docs.length ?? 0;
+                            return Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                const Icon(Icons.notifications_none),
+                                if (unreadCount > 0)
+                                  Positioned(
+                                    right: -7,
+                                    top: -5,
+                                    child: Container(
+                                      constraints: const BoxConstraints(
+                                        minWidth: 17,
+                                        minHeight: 17,
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                      ),
+                                      decoration: const BoxDecoration(
+                                        color: red,
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: Center(
+                                        child: Text(
+                                          unreadCount > 9
+                                              ? '9+'
+                                              : '$unreadCount',
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            );
+                          },
+                        ),
+                        tooltip: 'Notifications and reminders',
                       ),
                       IconButton(
                         onPressed: () async {

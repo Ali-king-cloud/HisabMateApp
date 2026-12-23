@@ -11,6 +11,7 @@ The current app already includes Firebase authentication, Firestore-backed group
 - **Main navigation:** `MainShellScreen` keeps Home, Groups, Debts, Items, Friends, and Profile in a persistent tab shell.
 - **Expense details and splitting:** expenses can be categorized and dated, and split equally, by exact amounts, or by percentages with total validation.
 - **Group settlement tracking:** the group ledger derives member balances from expenses and prior settlements, suggests transfers, and records confirmed payments.
+- **Manual expense participants and account notifications:** add a name-only group member while preparing an expense; linked HisabMate participants receive an in-app notification after the expense syncs.
 - **Profile editing:** users can update their display name and phone number.
 - **In-app reminders:** the home reminder action lists enabled debt due dates and item return dates that are overdue or due within seven days.
 

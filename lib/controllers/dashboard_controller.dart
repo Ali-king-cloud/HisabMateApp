@@ -29,4 +29,14 @@ class DashboardController extends GetxController {
       phoneNumber: phoneNumber,
     );
   }
+
+  Stream<QuerySnapshot<Map<String, dynamic>>> watchNotifications({
+    bool unreadOnly = false,
+  }) {
+    return _database.watchNotifications(unreadOnly: unreadOnly);
+  }
+
+  Future<void> markNotificationRead(String notificationId) {
+    return _database.markNotificationRead(notificationId);
+  }
 }

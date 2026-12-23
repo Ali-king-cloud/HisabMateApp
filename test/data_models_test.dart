@@ -58,6 +58,23 @@ void main() {
     },
   );
 
+  test('expense serialization exposes participant IDs for notifications', () {
+    const expense = ExpenseModel(
+      title: 'Dinner',
+      amount: 90,
+      payerName: 'Sara',
+      participants: <MemberSplitModel>[
+        MemberSplitModel(memberId: 'manual-member', name: 'Ali', share: 90),
+        MemberSplitModel(name: 'Legacy member', share: 0),
+      ],
+    );
+
+    expect(
+      expense.toMap()['participantMemberIds'],
+      <String>['manual-member'],
+    );
+  });
+
   test('partial profile updates do not overwrite stored summaries', () {
     final update = UserProfileModel(
       uid: 'user-id',
