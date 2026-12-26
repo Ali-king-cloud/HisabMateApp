@@ -130,8 +130,11 @@ class HomeScreen extends StatelessWidget {
                             ),
                           );
                         },
-                        icon:
-                            StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                        icon: user == null
+                            ? const Icon(Icons.notifications_none)
+                            : StreamBuilder<
+                                QuerySnapshot<Map<String, dynamic>>
+                              >(
                               stream: dashboardController.watchNotifications(
                                 unreadOnly: true,
                               ),
@@ -554,6 +557,7 @@ class HomeActions extends StatelessWidget {
       ),
       const SizedBox(height: 12),
       FloatingActionButton(
+        heroTag: null,
         backgroundColor: HomeScreen.green,
         foregroundColor: Colors.white,
         onPressed: () {

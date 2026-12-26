@@ -346,7 +346,11 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
           ),
         ],
       ),
-      body: StreamBuilder<List<GroupModel>>(
+      body: FirebaseAuth.instance.currentUser == null
+          ? const Center(
+              child: Text('Please sign in to manage shared expenses.'),
+            )
+          : StreamBuilder<List<GroupModel>>(
         stream: _controller.watchGroups(),
         builder: (context, groupSnapshot) {
           if (groupSnapshot.hasError) {

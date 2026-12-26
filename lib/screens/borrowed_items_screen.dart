@@ -553,7 +553,9 @@ class _BorrowedItemsScreenState extends State<BorrowedItemsScreen> {
                                     Navigator.pop(sheetContext);
                                     _showSnackBar('Item added');
                                   } catch (e) {
-                                    setModalState(() => isSaving = false);
+                                    if (sheetContext.mounted) {
+                                      setModalState(() => isSaving = false);
+                                    }
                                     _showSnackBar(
                                       'Failed to save item: $e',
                                       backgroundColor: red,
@@ -796,6 +798,7 @@ class _BorrowedItemsScreenState extends State<BorrowedItemsScreen> {
       floatingActionButton: user == null
           ? null
           : FloatingActionButton.extended(
+              heroTag: null,
               backgroundColor: green,
               foregroundColor: Colors.white,
               onPressed: _showAddItemSheet,

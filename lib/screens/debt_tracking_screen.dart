@@ -386,7 +386,9 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                                           : 'Debt record added',
                                     );
                                   } catch (e) {
-                                    setModalState(() => isSaving = false);
+                                    if (sheetContext.mounted) {
+                                      setModalState(() => isSaving = false);
+                                    }
                                     _showSnackBar(
                                       'Failed to add debt: $e',
                                       backgroundColor: red,
@@ -627,7 +629,9 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                                           : 'Installment recorded',
                                     );
                                   } catch (e) {
-                                    setModalState(() => isSaving = false);
+                                    if (sheetContext.mounted) {
+                                      setModalState(() => isSaving = false);
+                                    }
                                     _showSnackBar(
                                       'Failed to record repayment: $e',
                                       backgroundColor: red,
@@ -1012,6 +1016,7 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
       floatingActionButton: user == null
           ? null
           : FloatingActionButton.extended(
+              heroTag: null,
               backgroundColor: green,
               foregroundColor: Colors.white,
               onPressed: _showAddDebtSheet,
