@@ -9,7 +9,11 @@ class BorrowedItemsController extends GetxController {
 
   final FirestoreDatabase _database;
 
-  Future<String> addBorrowedItem(BorrowedItemModel item) {
+  Future<String> addBorrowedItem(
+    BorrowedItemModel item, {
+    bool background = false,
+  }) {
+    if (background) return _database.queueItem(item);
     return _database.addBorrowedItem(item);
   }
 

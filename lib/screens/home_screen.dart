@@ -12,6 +12,7 @@ import 'borrowed_items_screen.dart';
 import 'debt_tracking_screen.dart';
 import 'shared_expenses_screen.dart';
 import 'notifications_screen.dart';
+import 'smart_entry_screen.dart' show openSmartEntry;
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
@@ -71,20 +72,21 @@ class HomeScreen extends StatelessWidget {
     final user = FirebaseAuth.instance.currentUser;
     final dashboardController = Get.find<DashboardController>();
 
-    return Scaffold(
-      body: SafeArea(
-        child: StreamBuilder<UserProfileModel?>(
-          stream: user != null
-              ? dashboardController.watchUserProfile(user.uid)
-              : null,
-          builder: (context, profileSnapshot) {
-            final profile = profileSnapshot.data;
-            final currency = profile?.defaultCurrency ?? 'PKR';
-            final toReceive = profile?.summary?.toReceive ?? 0;
-            final toPay = profile?.summary?.toPay ?? 0;
-            final greetingName = _resolveGreetingName(user, profile);
+    return StreamBuilder<UserProfileModel?>(
+      stream: user != null
+          ? dashboardController.watchUserProfile(user.uid)
+          : null,
+      builder: (context, profileSnapshot) {
+        final profile = profileSnapshot.data;
+        final currency = profile?.defaultCurrency ?? 'PKR';
+        final toReceive = profile?.summary?.toReceive ?? 0;
+        final toPay = profile?.summary?.toPay ?? 0;
+        final greetingName = _resolveGreetingName(user, profile);
 
-            return Column(
+        return Scaffold(
+          body: SafeArea(
+            child: ListView(
+              padding: const EdgeInsets.only(bottom: 152),
               children: [
                 // Header
                 Padding(
@@ -201,8 +203,7 @@ class HomeScreen extends StatelessWidget {
                   ),
                 ),
 
-                const SizedBox(height: 18),
-
+                const SizedBox(height: 16),
                 // Summary Cards
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -344,87 +345,71 @@ class HomeScreen extends StatelessWidget {
                 ),
 
                 // Activity List
-                Expanded(
-                  child: user == null
-                      ? _emptyActivityState()
-                      : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                          stream: dashboardController.watchActivities(),
-                          builder: (context, activitySnapshot) {
-                            if (activitySnapshot.connectionState ==
-                                ConnectionState.waiting) {
-                              return const Center(
-                                child: CircularProgressIndicator(color: green),
-                              );
-                            }
-
-                            if (activitySnapshot.hasError) {
-                              return const Center(
-                                child: Text(
-                                  'Unable to load recent activity.',
-                                  style: TextStyle(color: Colors.black54),
-                                ),
-                              );
-                            }
-
-                            final docs = activitySnapshot.data?.docs ?? [];
-                            if (docs.isEmpty) {
-                              return _emptyActivityState();
-                            }
-
-                            return ListView.builder(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                              ),
-                              itemCount: docs.length,
-                              itemBuilder: (context, index) {
-                                final data = docs[index].data();
-                                final title = data['title']?.toString() ?? '';
-                                final subtitle =
-                                    data['subtitle']?.toString() ?? '';
-                                final amount = data['amount'] as num?;
-                                final itemCurrency =
-                                    data['currency']?.toString() ?? currency;
-                                final status =
-                                    data['status']?.toString() ?? 'Pending';
-
-                                return ActivityCard(
-                                  name: title,
-                                  subtitle: subtitle,
-                                  amount: amount != null
-                                      ? _formatAmount(
-                                          amount,
-                                          currency: itemCurrency,
-                                        )
-                                      : 'Item',
-                                  status: status,
-                                  color: _statusColor(status),
-                                );
-                              },
+                user == null
+                    ? _emptyActivityState()
+                    : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                        stream: dashboardController.watchActivities(),
+                        builder: (context, activitySnapshot) {
+                          if (activitySnapshot.connectionState ==
+                              ConnectionState.waiting) {
+                            return const Center(
+                              child: CircularProgressIndicator(color: green),
                             );
-                          },
-                        ),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
+                          }
 
-      // Floating Button
-      floatingActionButton: FloatingActionButton(
-        backgroundColor: green,
-        foregroundColor: Colors.white,
-        onPressed: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (context) => const SharedExpensesScreen(),
+                          if (activitySnapshot.hasError) {
+                            return const Center(
+                              child: Text(
+                                'Unable to load recent activity.',
+                                style: TextStyle(color: Colors.black54),
+                              ),
+                            );
+                          }
+
+                          final docs = activitySnapshot.data?.docs ?? [];
+                          if (docs.isEmpty) {
+                            return _emptyActivityState();
+                          }
+
+                          return ListView.builder(
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            itemCount: docs.length,
+                            itemBuilder: (context, index) {
+                              final data = docs[index].data();
+                              final title = data['title']?.toString() ?? '';
+                              final subtitle =
+                                  data['subtitle']?.toString() ?? '';
+                              final amount = data['amount'] as num?;
+                              final itemCurrency =
+                                  data['currency']?.toString() ?? currency;
+                              final status =
+                                  data['status']?.toString() ?? 'Pending';
+
+                              return ActivityCard(
+                                name: title,
+                                subtitle: subtitle,
+                                amount: amount != null
+                                    ? _formatAmount(
+                                        amount,
+                                        currency: itemCurrency,
+                                      )
+                                    : 'Item',
+                                status: status,
+                                color: _statusColor(status),
+                              );
+                            },
+                          );
+                        },
+                      ),
+              ],
             ),
-          );
-        },
-        child: const Icon(Icons.add, size: 30),
-      ),
-      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
+          ),
+          floatingActionButton: HomeActions(currency: currency),
+          floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
+        );
+      },
     );
   }
 
@@ -502,5 +487,40 @@ class HomeScreen extends StatelessWidget {
       ),
     );
   }
+}
 
+class HomeActions extends StatelessWidget {
+  const HomeActions({super.key, required this.currency});
+  final String currency;
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.end,
+    children: [
+      FloatingActionButton.extended(
+        heroTag: 'smartEntry',
+        backgroundColor: const Color(0xff113E31),
+        foregroundColor: Colors.white,
+        elevation: 2,
+        tooltip: 'Type or speak a transaction',
+        onPressed: () => openSmartEntry(context, currency),
+        icon: const Icon(Icons.mic_none_rounded),
+        label: const Text('AI Assistant'),
+      ),
+      const SizedBox(height: 12),
+      FloatingActionButton(
+        backgroundColor: HomeScreen.green,
+        foregroundColor: Colors.white,
+        onPressed: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => const SharedExpensesScreen(),
+            ),
+          );
+        },
+        child: const Icon(Icons.add, size: 30),
+      ),
+    ],
+  );
 }

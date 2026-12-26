@@ -49,8 +49,12 @@ class SharedExpensesController {
     return _db.deleteGroupMember(groupId, memberId);
   }
 
-  Future<String> addExpense(String groupId, ExpenseModel expense) {
-    return _db.addGroupExpense(groupId, expense);
+  Future<String> addExpense(
+    String groupId,
+    ExpenseModel expense, {
+    bool background = false,
+  }) {
+    return _db.addGroupExpense(groupId, expense, background: background);
   }
 
   Future<bool> isExpensePendingSync(String expenseId) {
@@ -121,11 +125,13 @@ class SharedExpensesController {
       participants: participants
           .asMap()
           .entries
-          .map((entry) => MemberSplitModel(
-            memberId: entry.value.memberId,
-            name: entry.value.name,
-            share: shares[entry.key],
-          ))
+          .map(
+            (entry) => MemberSplitModel(
+              memberId: entry.value.memberId,
+              name: entry.value.name,
+              share: shares[entry.key],
+            ),
+          )
           .toList(),
       splitType: splitType,
       category: category,
@@ -156,7 +162,7 @@ class SharedExpensesController {
       }
       return (value * 100).round() / 100;
     }).toList();
-    final total = shares.fold<double>(0, (sum, share) => sum + share);
+    final total = shares.fold<double>(0, (acc, share) => acc + share);
     if ((total - amount).abs() > 0.010001) {
       throw ArgumentError('Exact shares must add up to the total amount.');
     }
@@ -178,7 +184,7 @@ class SharedExpensesController {
     }).toList();
     final totalPercentage = percentages.fold<double>(
       0,
-      (sum, value) => sum + value,
+      (acc, value) => acc + value,
     );
     if ((totalPercentage - 100).abs() > 0.010001) {
       throw ArgumentError('Participant percentages must add up to 100%.');

@@ -676,7 +676,7 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
                               currency,
                             ),
                     ),
-                  ),
+                  );
                 },
               ),
             if (suggestions.isNotEmpty)

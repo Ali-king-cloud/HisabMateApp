@@ -12,6 +12,7 @@ class PendingWrite {
     required this.documentId,
     required this.payload,
     required this.createdAt,
+    this.failure,
   });
 
   final String id;
@@ -20,6 +21,7 @@ class PendingWrite {
   final String documentId;
   final Map<String, dynamic> payload;
   final DateTime createdAt;
+  final String? failure;
 }
 
 class DatabaseHelper {
@@ -58,11 +60,12 @@ class DatabaseHelper {
     final String path = join(await getDatabasesPath(), 'hisabmate.db');
     return await openDatabase(
       path,
-      version: 2,
+      version: 3,
       onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
       onCreate: _onCreate,
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) await _createOutbox(db);
+        if (oldVersion < 3) await _createVocabulary(db);
       },
     );
   }
@@ -256,6 +259,39 @@ class DatabaseHelper {
       'CREATE INDEX idx_notifications_uid_read ON notifications(uid, is_read)',
     );
     await _createOutbox(db);
+    await _createVocabulary(db);
+  }
+
+  Future<void> _createVocabulary(Database db) => db.execute(
+    'CREATE TABLE smart_aliases(uid TEXT NOT NULL, alias TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(uid,alias))',
+  );
+
+  Future<Map<String, String>> aliases(String uid) async {
+    final rows = await (await database).query(
+      'smart_aliases',
+      where: 'uid = ?',
+      whereArgs: [uid],
+    );
+    return {
+      for (final row in rows) row['alias'] as String: row['name'] as String,
+    };
+  }
+
+  Future<void> rememberAlias(String uid, String alias, String? name) async {
+    final db = await database;
+    if (name == null) {
+      await db.delete(
+        'smart_aliases',
+        where: 'uid = ? AND alias = ?',
+        whereArgs: [uid, alias],
+      );
+    } else {
+      await db.insert('smart_aliases', {
+        'uid': uid,
+        'alias': alias,
+        'name': name,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
   }
 
   Future<void> _createOutbox(Database db) {
@@ -289,14 +325,32 @@ class DatabaseHelper {
     required Map<String, dynamic> payload,
   }) async {
     final db = await database;
-    await db.insert('pending_writes', <String, Object?>{
-      'id': id,
-      'uid': uid,
-      'entity': entity,
-      'document_id': documentId,
-      'payload': jsonEncode(_jsonSafe(payload)),
-      'created_at': DateTime.now().toUtc().toIso8601String(),
-    }, conflictAlgorithm: ConflictAlgorithm.abort);
+    await db.transaction((txn) async {
+      if (entity == 'repayment') {
+        final rows = await txn.query(
+          'pending_writes',
+          columns: ['payload'],
+          where: 'uid = ? AND entity = ?',
+          whereArgs: [uid, entity],
+        );
+        if (rows.any(
+          (r) =>
+              jsonDecode(r['payload'] as String)['debtId'] == payload['debtId'],
+        )) {
+          throw StateError(
+            'A repayment for this debt is already queued. Wait for sync.',
+          );
+        }
+      }
+      await txn.insert('pending_writes', <String, Object?>{
+        'id': id,
+        'uid': uid,
+        'entity': entity,
+        'document_id': documentId,
+        'payload': jsonEncode(_jsonSafe(payload)),
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      }, conflictAlgorithm: ConflictAlgorithm.abort);
+    });
     _pendingChanges.add(null);
   }
 
@@ -317,6 +371,9 @@ class DatabaseHelper {
         payload: Map<String, dynamic>.from(
           jsonDecode(row['payload']! as String) as Map,
         ),
+        failure: (row['last_error'] as String?)?.startsWith('review: ') == true
+            ? row['last_error'] as String
+            : null,
         createdAt: DateTime.parse(row['created_at']! as String),
       );
     }).toList();
@@ -350,6 +407,7 @@ class DatabaseHelper {
       'UPDATE pending_writes SET attempts = attempts + 1, last_error = ? WHERE id = ?',
       <Object?>[error, id],
     );
+    if (error.startsWith('review: ')) _pendingChanges.add(null);
   }
 
   Object? _jsonSafe(Object? value) {

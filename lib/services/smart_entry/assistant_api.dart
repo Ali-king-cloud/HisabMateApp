@@ -1,0 +1,100 @@
+import 'dart:convert';
+
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+
+abstract interface class AssistantApi {
+  Future<bool> voiceAvailable();
+  Future<String> transcribe(Uint8List pcm, String language);
+  Future<Map<String, dynamic>> understand(String text);
+  void cancel();
+}
+
+class FirebaseAssistant implements AssistantApi {
+  FirebaseAssistant(this.owner);
+  final String owner;
+  http.Client? _active;
+  @override
+  void cancel() {
+    _active?.close();
+    _active = null;
+  }
+
+  Future<Map<String, dynamic>> _request(
+    String method,
+    Object body, {
+    String? language,
+  }) async {
+    cancel();
+    final client = _active = http.Client();
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null || user.uid != owner) {
+        throw StateError('Account changed');
+      }
+      final token = await user.getIdToken().timeout(const Duration(seconds: 6));
+      if (token == null || client != _active) {
+        throw StateError('Cancelled');
+      }
+      final project = Firebase.app().options.projectId;
+      // Only allow a loopback emulator in debug builds. Never forward ID
+      // tokens to a runtime-supplied endpoint.
+      final root =
+          kDebugMode && const bool.fromEnvironment('ASSISTANT_EMULATOR')
+          ? 'http://127.0.0.1:5001/$project/us-central1'
+          : 'https://us-central1-$project.cloudfunctions.net';
+      final url = Uri.parse('$root/$method').replace(
+        queryParameters: language == null ? null : {'language': language},
+      );
+      final req = http.Request('POST', url)
+        ..followRedirects = false
+        ..headers['Authorization'] = 'Bearer $token'
+        ..headers['Content-Type'] = body is Uint8List
+            ? 'application/octet-stream'
+            : 'application/json'
+        ..bodyBytes = body is Uint8List ? body : utf8.encode(jsonEncode(body));
+      final response = await client
+          .send(req)
+          .then(http.Response.fromStream)
+          .timeout(const Duration(seconds: 24));
+      if (response.statusCode != 200) {
+        throw StateError('Assistant unavailable (HTTP ${response.statusCode})');
+      }
+      if (client != _active ||
+          FirebaseAuth.instance.currentUser?.uid != owner ||
+          response.bodyBytes.length > 32000) {
+        throw StateError('Assistant unavailable');
+      }
+      return jsonDecode(utf8.decode(response.bodyBytes))
+          as Map<String, dynamic>;
+    } finally {
+      client.close();
+      if (_active == client) {
+        _active = null;
+      }
+    }
+  }
+
+  @override
+  Future<String> transcribe(Uint8List pcm, String language) async {
+    final text = (await _request(
+      'voiceTranscript',
+      pcm,
+      language: language,
+    ))['text'];
+    if (text is! String || text.trim().isEmpty || text.length > 500) {
+      throw const FormatException();
+    }
+    return text;
+  }
+
+  @override
+  Future<Map<String, dynamic>> understand(String text) =>
+      _request('interpretEntry', {'text': text});
+
+  @override
+  Future<bool> voiceAvailable() async =>
+      (await _request('assistantStatus', {'check': true}))['voice'] == true;
+}

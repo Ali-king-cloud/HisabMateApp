@@ -1,3 +1,5 @@
+import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 
 import '../database/firestore_database.dart';
@@ -130,18 +132,22 @@ class AuthController extends GetxController {
         return false;
       }
 
-      await _database.saveUserProfile(
-        UserProfileModel(
-          uid: user.uid,
-          displayName: user.displayName ?? '',
-          email: user.email,
-          photoUrl: user.photoURL,
-          phoneNumber: user.phoneNumber,
-          authProviders: user.providerData
-              .map((provider) => provider.providerId)
-              .toList(),
-        ),
-      );
+      try {
+        await _database.saveUserProfile(
+          UserProfileModel(
+            uid: user.uid,
+            displayName: user.displayName ?? '',
+            email: user.email,
+            photoUrl: user.photoURL,
+            phoneNumber: user.phoneNumber,
+            authProviders: user.providerData
+                .map((provider) => provider.providerId)
+                .toList(),
+          ),
+        );
+      } on FirebaseException catch (e) {
+        debugPrint('Deferred Google profile sync (${e.code}): ${e.message}');
+      }
       return true;
     } finally {
       isLoading.value = false;

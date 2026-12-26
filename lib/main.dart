@@ -15,7 +15,7 @@ import 'controllers/debt_controller.dart';
 import 'controllers/friends_controller.dart';
 import 'database/firestore_database.dart';
 import 'database/sqflite_initializer.dart';
-import 'database/sync_service.dart';
+import 'database/sync_service.dart'; 
 import 'firebase_options.dart';
 import 'screens/demo_mode_screen.dart';
 import 'screens/forgot_password_screen.dart';

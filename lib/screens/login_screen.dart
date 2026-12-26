@@ -1,8 +1,9 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:get/get.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../controllers/auth_controller.dart';
+import '../models/google_auth_model.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -26,6 +27,42 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
+  void _showFeedback(String message, {bool isError = true}) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger != null) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(message),
+            backgroundColor: isError ? Colors.red.shade700 : null,
+          ),
+        );
+      return;
+    }
+    Get.snackbar(isError ? 'Error' : 'Notice', message);
+  }
+
+  String _friendlyAuthError(FirebaseAuthException e) {
+    switch (e.code) {
+      case 'user-not-found':
+      case 'wrong-password':
+      case 'invalid-credential':
+        return 'Invalid email or password. Please try again.';
+      case 'too-many-requests':
+        return 'Too many attempts. Please wait a moment before trying again.';
+      case 'network-request-failed':
+        return 'Network error. Check your internet connection and retry.';
+      case 'account-exists-with-different-credential':
+        return 'An account already exists with this email using a different sign-in method.';
+      case 'popup-blocked':
+        return 'Sign-in popup was blocked by your browser. Enable popups and retry.';
+      default:
+        return e.message ?? 'Authentication failed (${e.code}).';
+    }
+  }
+
   Future<void> _login() async {
     if (_formKey.currentState!.validate()) {
       try {
@@ -33,19 +70,20 @@ class _LoginScreenState extends State<LoginScreen> {
           email: _emailController.text.trim(),
           password: _passwordController.text,
         );
+        if (!mounted) return;
         if (!loggedIn) {
-          Get.snackbar(
-            'Verify your email',
-            'A new verification link was sent to your email address.',
+          _showFeedback(
+            'Please verify your email. A new verification link was sent.',
+            isError: false,
           );
           return;
         }
 
         Get.offAllNamed('/home');
       } on FirebaseAuthException catch (e) {
-        Get.snackbar('Login failed', e.message ?? 'Please try again.');
+        _showFeedback(_friendlyAuthError(e));
       } catch (e) {
-        Get.snackbar('Login failed', 'An unexpected error occurred: $e');
+        _showFeedback('Login failed: $e');
       }
     }
   }
@@ -53,11 +91,16 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _loginWithGoogle() async {
     try {
       final loggedIn = await _authController.loginWithGoogle();
+      if (!mounted) return;
       if (loggedIn) {
         Get.offAllNamed('/home');
       }
+    } on GoogleSignInFailureException catch (e) {
+      _showFeedback(e.message);
+    } on FirebaseAuthException catch (e) {
+      _showFeedback(_friendlyAuthError(e));
     } catch (e) {
-      Get.snackbar('Google sign-in failed', 'Please try again. Details: $e');
+      _showFeedback('Google sign-in failed: $e');
     }
   }
 
@@ -307,15 +350,28 @@ class _LoginScreenState extends State<LoginScreen> {
 
                     Obx(() {
                       final isLoading = _authController.isLoading.value;
-                      return ElevatedButton(
-                        onPressed: isLoading ? null : _loginWithGoogle,
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.login),
-                            SizedBox(width: 8),
-                            Text("Sign in with Google"),
-                          ],
+                      return SizedBox(
+                        width: double.infinity,
+                        height: 48,
+                        child: OutlinedButton.icon(
+                          onPressed: isLoading ? null : _loginWithGoogle,
+                          icon: isLoading
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.login),
+                          label: const Text('Continue with Google'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFF1E293B),
+                            side: const BorderSide(color: Color(0xFFCBD5E1)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
                         ),
                       );
                     }),

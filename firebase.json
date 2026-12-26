@@ -1,4 +1,9 @@
 {
+  "functions": {
+    "source": "functions",
+    "codebase": "assistant",
+    "ignore": ["node_modules", ".git", ".secret*", ".env*", "*.log", "*.test.js", "*.wav", "*.pcm", "benchmark.js", "local.js"]
+  },
   "flutter": {
     "platforms": {
       "android": {

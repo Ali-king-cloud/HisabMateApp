@@ -10,8 +10,10 @@ class DebtController extends GetxController {
 
   final FirestoreDatabase _database;
 
-  Future<String> addDebt(DebtModel debt) {
-    return _database.addDebt(debt);
+  Future<void> queueRepayment(DebtModel debt, int minor, DateTime date) =>
+      _database.queueRepayment(debt, minor, date);
+  Future<String> addDebt(DebtModel debt, {bool background = false}) {
+    return _database.addDebt(debt, background: background);
   }
 
   Future<bool> isPendingSync(String debtId) {

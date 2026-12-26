@@ -1,0 +1,473 @@
+import 'dart:async';
+import 'dart:developer' as developer;
+import 'dart:typed_data';
+
+import '../services/smart_entry/assistant_api.dart';
+import '../services/smart_entry/financial_context.dart';
+
+import 'package:get/get.dart';
+
+import '../database/firestore_database.dart';
+import '../database/local_database.dart';
+import '../models/debt_model.dart';
+import '../models/borrowed_item_model.dart';
+import '../models/group_model.dart';
+import '../models/group_member_model.dart';
+import '../models/smart_transaction_draft.dart';
+import '../services/smart_entry/smart_entry_engine.dart';
+import 'debt_controller.dart';
+import 'friends_controller.dart';
+import 'shared_expenses_controller.dart';
+import 'borrowed_items_controller.dart';
+
+int balance(DebtModel debt) =>
+    ((debt.remainingAmount ?? debt.totalAmount - debt.paidAmount) * 100)
+        .round();
+List<DebtModel> matchingDebts(SmartDraft d, Iterable<DebtModel> debts) => debts
+    .where(
+      (x) =>
+          d.intent.payment &&
+          x.debtId != null &&
+          x.status != 'paid' &&
+          balance(x) > 0 &&
+          x.direction == d.intent.direction &&
+          x.currency == d.currency &&
+          x.personName.trim().toLowerCase() == d.person.trim().toLowerCase(),
+    )
+    .toList();
+
+class Review {
+  Review(this.d);
+  final SmartDraft d;
+  String? group, payer, debtId, error;
+  bool saving = false, saved = false, manualParticipants = false;
+  final selected = <String>{};
+  List<GroupMemberModel> members = [];
+  StreamSubscription<List<GroupMemberModel>>? listener;
+  List<GroupMemberModel> get participants =>
+      members.where((m) => selected.contains(m.memberId)).toList();
+  GroupMemberModel? get paidBy =>
+      members.where((m) => payer != null && m.memberId == payer).firstOrNull;
+  DebtModel? target(List<DebtModel> debts) {
+    final options = matchingDebts(d, debts);
+    return options.where((x) => x.debtId == debtId).firstOrNull;
+  }
+
+  String? validate(List<DebtModel> debts, List<GroupModel> groups) {
+    if (d.question != null) return d.question;
+    if (d.date.isAfter(DateTime.now())) {
+      return 'Only completed transactions can be saved.';
+    }
+    if (d.intent.payment) {
+      final debt = target(debts);
+      if (debt == null) {
+        return 'Select an outstanding debt for this person and currency.';
+      }
+      if (balance(debt) < d.minor!) {
+        return 'Amount exceeds the remaining balance.';
+      }
+      if (debt.issuedDate?.isAfter(d.date) == true) {
+        return 'Payment precedes the loan.';
+      }
+    }
+    if (d.intent == Intent.shared) {
+      if (!groups.any((g) => g.groupId == group && g.currency == d.currency)) {
+        return 'Choose an existing group with the same currency.';
+      }
+      if (paidBy == null || participants.length < 2) {
+        return 'Choose a payer and at least two participants.';
+      }
+      if (!manualParticipants &&
+          d.people.any(
+            (name) => !participants.any(
+              (m) => m.name.toLowerCase() == name.toLowerCase(),
+            ),
+          )) {
+        return 'Some names could not be matched. Check the participants below.';
+      }
+      if (d.category.trim().isEmpty) return 'Enter a category.';
+      if (d.minor! < participants.length) {
+        return 'Each share must be at least one minor unit.';
+      }
+    }
+    return null;
+  }
+
+  String fingerprint(String uid) => [
+    uid,
+    d.intent,
+    d.person.trim().toLowerCase(),
+    if (d.personal || d.intent == Intent.shared)
+      d.category.trim().toLowerCase(),
+    d.item.trim().toLowerCase(),
+    d.minor,
+    d.currency,
+    d.date.year,
+    d.date.month,
+    d.date.day,
+    group,
+    payer,
+    debtId,
+    ...(selected.toList()..sort()),
+  ].join('|');
+}
+
+class SmartEntryController extends GetxController {
+  SmartEntryController(this.currency, {this.engine, this.api});
+  AssistantApi? api;
+  final memory = FinancialContext();
+  final _cache = <String, Map<String, dynamic>>{};
+  String? original, notice;
+  bool processing = false, transcribing = false, retryable = false;
+  int _generation = 0;
+
+  void cancelRequest() {
+    _generation++;
+    api?.cancel();
+    processing = false;
+    transcribing = false;
+    retryable = false;
+    notice = null;
+    refreshView();
+  }
+
+  Future<String?> transcribe(Uint8List pcm, String language) async {
+    cancelRequest();
+    final id = _generation;
+    transcribing = true;
+    refreshView();
+    try {
+      final text = await (api ??= FirebaseAssistant(
+        uid,
+      )).transcribe(pcm, language);
+      if (id != _generation || disposed) {
+        return null;
+      }
+      original = text;
+      return text;
+    } catch (error, stackTrace) {
+      if (id == _generation) {
+        notice = 'Transcription unavailable. Record again, choose device speech or type.';
+        developer.log(
+          'Voice transcription failed.',
+          name: 'HisabMate.assistant',
+          error: error,
+          stackTrace: stackTrace,
+        );
+      }
+      return null;
+    } finally {
+      pcm.fillRange(0, pcm.length, 0);
+      if (id == _generation) {
+        transcribing = false;
+        refreshView();
+      }
+    }
+  }
+
+  Future<void> reviewInput(String input, {required bool online}) async {
+    if (processing || transcribing || reviews.any((r) => r.saving)) {
+      return;
+    }
+    parse(input);
+    final id = _generation;
+    if (online && memory.needsHelp(preview)) {
+      processing = true;
+      refreshView();
+      try {
+        final response =
+            _cache[input] ??
+            await (api ??= FirebaseAssistant(uid)).understand(input);
+        if (disposed || id != _generation) {
+          return;
+        }
+        final fresh = memory.parse(engine!, input, currency);
+        preview = memory.merge(input, response, fresh, engine!, currency);
+        if (_cache.length >= 8) {
+          _cache.remove(_cache.keys.first);
+        }
+        _cache[input] = response;
+      } catch (error, stackTrace) {
+        if (disposed || id != _generation) {
+          return;
+        }
+        notice = 'AI unavailable. Review the offline result or retry.';
+        retryable = true;
+        developer.log(
+          'Entry interpretation failed.',
+          name: 'HisabMate.assistant',
+          error: error,
+          stackTrace: stackTrace,
+        );
+      } finally {
+        if (id == _generation) {
+          processing = false;
+        }
+      }
+    }
+    if (id != _generation || disposed) {
+      return;
+    }
+    reviews.addAll(preview.map(Review.new));
+    memory.remember(preview);
+    refreshView();
+  }
+
+  Future<void> saveAlias(String alias, String? name) async {
+    try {
+      if (uid != db.requiredUid) {
+        return;
+      }
+      await DatabaseHelper.instance.rememberAlias(
+        uid,
+        alias.toLowerCase(),
+        name,
+      );
+      if (name == null) {
+        memory.aliases.remove(alias.toLowerCase());
+      } else {
+        memory.aliases[alias.toLowerCase()] = name;
+      }
+      refreshView();
+    } catch (e) {
+      failed(e);
+    }
+  }
+
+  Future<void> loadAliases() async {
+    try {
+      memory.aliases.addAll(await DatabaseHelper.instance.aliases(uid));
+      refreshView();
+    } catch (e) {
+      failed(e);
+    }
+  }
+
+  final String currency;
+  SmartEntryEngine? engine;
+  final reviews = <Review>[];
+  List<SmartDraft> preview = [];
+  String? warning;
+  final subscriptions = <StreamSubscription<dynamic>>[];
+  final friends = <String>{};
+  List<DebtModel> debts = [];
+  List<GroupModel> groups = [];
+  List<PendingWrite> payments = [];
+  late final db = Get.find<FirestoreDatabase>();
+  late final uid = db.requiredUid;
+  late final shared = SharedExpensesController(firestoreDatabase: db);
+  static final _recent = <String, DateTime>{};
+  bool disposed = false;
+  void refreshView() {
+    if (!disposed) update();
+  }
+
+  void failed(Object e) {
+    warning = 'Some saved records are unavailable. Check your connection and reopen Smart Entry.';
+    refreshView();
+  }
+
+  @override
+  void onInit() {
+    super.onInit();
+    watchRecords();
+  }
+
+  void watchRecords() {
+    final owner = uid;
+    subscriptions.add(
+      Get.find<DebtController>().watchDebts().listen((v) {
+        debts = v;
+        refreshView();
+      }, onError: failed),
+    );
+    subscriptions.add(
+      Get.find<FriendsController>().watchFriendships().listen((v) {
+        friends
+          ..clear()
+          ..addAll(
+            v
+                .where((f) => f.status == 'accepted' && f.includes(owner))
+                .map((f) => f.displayNameFor(f.otherUid(owner))),
+          );
+        refreshView();
+      }, onError: failed),
+    );
+    subscriptions.add(
+      shared.watchGroups().listen((v) {
+        groups = v;
+        refreshView();
+      }, onError: failed),
+    );
+    subscriptions.add(
+      DatabaseHelper.instance.pendingWriteChanges.listen((_) => loadPending()),
+    );
+    loadPending();
+    loadAliases();
+  }
+
+  Future<void> loadPending() async {
+    try {
+      payments = (await DatabaseHelper.instance.getPendingWrites(uid: uid))
+          .where((w) => w.entity == 'repayment')
+          .toList();
+      refreshView();
+    } catch (e) {
+      failed(e);
+    }
+  }
+
+  void parse(String input, {bool review = false}) {
+    cancelRequest();
+    for (final r in reviews) {
+      r.listener?.cancel();
+    }
+    reviews.clear();
+    preview = memory.parse(engine ??= SmartEntryEngine(), input, currency);
+    if (review) {
+      reviews.addAll(preview.map(Review.new));
+      memory.remember(preview);
+    }
+    refreshView();
+  }
+
+  void selectGroup(Review r, String id) {
+    r.listener?.cancel();
+    r.manualParticipants = false;
+    r.group = id;
+    r.payer = null;
+    r.members = [];
+    r.selected.clear();
+    r.listener = shared.watchMembers(id).listen((members) {
+      if (r.group != id) return;
+      final initial = r.members.isEmpty;
+      r.members = members;
+      if (initial) {
+        r.payer = members
+            .where((m) => m.linkedUid == uid)
+            .firstOrNull
+            ?.memberId;
+        if (r.payer != null) r.selected.add(r.payer!);
+        for (final name in r.d.people) {
+          final matches = members.where(
+            (m) => m.name.toLowerCase() == name.toLowerCase(),
+          );
+          if (matches.length == 1) r.selected.add(matches.single.memberId!);
+        }
+      }
+      refreshView();
+    }, onError: failed);
+    refreshView();
+  }
+
+  Future<void> confirm(Review r) async {
+    if (r.saving || r.saved || !reviews.contains(r)) return;
+    r.error = r.validate(debts, groups);
+    if (r.error != null) {
+      refreshView();
+      return;
+    }
+    final key = r.fingerprint(uid);
+    _recent.removeWhere(
+      (_, at) => DateTime.now().difference(at).inMinutes >= 2,
+    );
+    if (_recent.containsKey(key)) {
+      r.error = 'Possible duplicate. Check your recent entries first.';
+      refreshView();
+      return;
+    }
+    r.saving = true;
+    _recent[key] = DateTime.now();
+    refreshView();
+    try {
+      await persist(r);
+      r.saved = true;
+      memory.remember([r.d], saved: true);
+    } catch (e) {
+      _recent.remove(key);
+      r.error = e is StateError
+          ? e.message
+          : 'Could not queue this entry. Check storage and retry.';
+    } finally {
+      r.saving = false;
+      refreshView();
+    }
+  }
+
+  Future<void> persist(Review r) async {
+    if (db.requiredUid != uid) {
+      throw StateError('Account changed. Reopen Smart Entry.');
+    }
+    final d = r.d;
+    if (d.personal) {
+      await db.queuePersonalExpense(
+        minor: d.minor!,
+        currency: d.currency,
+        category: d.category,
+        spentAt: d.date,
+      );
+    } else if (d.intent.item) {
+      await Get.find<BorrowedItemsController>().addBorrowedItem(
+        BorrowedItemModel(
+          itemName: d.item.trim(),
+          personName: d.person.trim(),
+          direction: d.intent.direction,
+          borrowedDate: d.date,
+          expectedReturnDate: d.due,
+          reminderEnabled: d.reminder,
+          reminderAt: d.reminder ? d.due : null,
+        ),
+        background: true,
+      );
+    } else if (d.intent.loan) {
+      await Get.find<DebtController>().addDebt(
+        DebtModel(
+          direction: d.intent.direction,
+          personName: d.person.trim(),
+          title: d.intent.label,
+          totalAmount: d.minor! / 100,
+          currency: d.currency,
+          issuedDate: d.date,
+          dueDate: d.due,
+          reminderEnabled: d.reminder,
+        ),
+        background: true,
+      );
+    } else if (d.intent.payment) {
+      await Get.find<DebtController>().queueRepayment(
+        r.target(debts)!,
+        d.minor!,
+        d.date,
+      );
+    } else if (d.intent == Intent.shared) {
+      final expense = shared.createExpense(
+        title: d.category.trim(),
+        category: d.category.trim(),
+        amount: d.minor! / 100,
+        currency: d.currency,
+        date: d.date,
+        payer: r.paidBy!,
+        participants: r.participants,
+      );
+      await shared.addExpense(r.group!, expense, background: true);
+    } else {
+      throw StateError('Select a transaction type.');
+    }
+  }
+
+  @override
+  void onClose() {
+    disposed = true;
+    cancelRequest();
+    _cache.clear();
+    original = null;
+    memory.previous = null;
+    for (final s in subscriptions) {
+      s.cancel();
+    }
+    for (final r in reviews) {
+      r.listener?.cancel();
+    }
+    super.onClose();
+  }
+}

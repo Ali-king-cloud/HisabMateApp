@@ -702,130 +702,35 @@ class _DemoModeScreenState extends State<DemoModeScreen> {
   }
 
   Future<void> _showAddExpenseDialog() async {
-    final formKey = GlobalKey<FormState>();
-    final titleController = TextEditingController();
-    final amountController = TextEditingController();
     final expense = await showDialog<_DemoExpense>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Add a shared expense'),
-        content: Form(
-          key: formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                controller: titleController,
-                autofocus: true,
-                decoration: const InputDecoration(labelText: 'What was it for?'),
-                validator: (value) => value == null || value.trim().isEmpty
-                    ? 'Enter an expense name'
-                    : null,
-              ),
-              const SizedBox(height: 8),
-              TextFormField(
-                controller: amountController,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(
-                  labelText: 'Total amount',
-                  prefixText: 'PKR ',
-                ),
-                validator: (value) {
-                  final amount = double.tryParse(value ?? '');
-                  return amount == null || amount <= 0
-                      ? 'Enter an amount greater than zero'
-                      : null;
-                },
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (!formKey.currentState!.validate()) return;
-              Navigator.pop(
-                context,
-                _DemoExpense(
-                  title: titleController.text.trim(),
-                  amount: double.parse(amountController.text),
-                  category: 'Shared expense',
-                  date: 'Just now',
-                  icon: Icons.receipt_long,
-                  color: _green,
-                ),
-              );
-            },
-            child: const Text('Add expense'),
-          ),
-        ],
-      ),
+      builder: (_) => const _DemoAddExpenseDialog(),
     );
-    titleController.dispose();
-    amountController.dispose();
     if (expense == null || !mounted) return;
     setState(() => _expenses.insert(0, expense));
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Demo expense added locally.')),
-    );
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(content: Text('Demo expense added locally.')),
+      );
   }
 
   Future<void> _showPaymentDialog(_DemoDebt debt) async {
-    final controller = TextEditingController(
-      text: debt.remaining == debt.remaining.truncateToDouble()
-          ? debt.remaining.toStringAsFixed(0)
-          : debt.remaining.toStringAsFixed(2),
-    );
     final amount = await showDialog<double>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Record payment from ${debt.person}'),
-        content: TextField(
-          controller: controller,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(
-            labelText: 'Payment amount',
-            prefixText: 'PKR ',
-            helperText: 'Remaining: ${_money(debt.remaining)}',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final entered = double.tryParse(controller.text);
-              if (entered == null || entered <= 0 || entered > debt.remaining) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      'Enter an amount up to ${_money(debt.remaining)}.',
-                    ),
-                  ),
-                );
-                return;
-              }
-              Navigator.pop(context, entered);
-            },
-            child: const Text('Save payment'),
-          ),
-        ],
+      builder: (_) => _DemoPaymentDialog(
+        person: debt.person,
+        remaining: debt.remaining,
+        formattedRemaining: _money(debt.remaining),
       ),
     );
-    controller.dispose();
     if (amount == null || !mounted) return;
     setState(() => debt.paid += amount);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Payment recorded in demo mode.')),
-    );
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(content: Text('Payment recorded in demo mode.')),
+      );
   }
 
   Future<void> _showResetDialog() async {
@@ -977,18 +882,182 @@ class _DemoDebt {
   double get remaining => (amount - paid).clamp(0, amount).toDouble();
 }
 
+class _DemoAddExpenseDialog extends StatefulWidget {
+  const _DemoAddExpenseDialog();
+
+  @override
+  State<_DemoAddExpenseDialog> createState() => _DemoAddExpenseDialogState();
+}
+
+class _DemoAddExpenseDialogState extends State<_DemoAddExpenseDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _titleController = TextEditingController();
+  final _amountController = TextEditingController();
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _amountController.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (!_formKey.currentState!.validate()) return;
+    final parsed = double.parse(
+      _amountController.text.replaceAll(',', '').trim(),
+    );
+    Navigator.pop(
+      context,
+      _DemoExpense(
+        title: _titleController.text.trim(),
+        amount: parsed,
+        category: 'Shared expense',
+        date: 'Just now',
+        icon: Icons.receipt_long,
+        color: _DemoModeScreenState._green,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add a shared expense'),
+      content: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextFormField(
+              controller: _titleController,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: 'What was it for?'),
+              validator: (value) => value == null || value.trim().isEmpty
+                  ? 'Enter an expense name'
+                  : null,
+            ),
+            const SizedBox(height: 8),
+            TextFormField(
+              controller: _amountController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Total amount',
+                prefixText: 'PKR ',
+              ),
+              validator: (value) {
+                final cleaned = (value ?? '').replaceAll(',', '').trim();
+                final amount = double.tryParse(cleaned);
+                return amount == null || amount <= 0
+                    ? 'Enter an amount greater than zero'
+                    : null;
+              },
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('Add expense')),
+      ],
+    );
+  }
+}
+
+class _DemoPaymentDialog extends StatefulWidget {
+  final String person;
+  final double remaining;
+  final String formattedRemaining;
+
+  const _DemoPaymentDialog({
+    required this.person,
+    required this.remaining,
+    required this.formattedRemaining,
+  });
+
+  @override
+  State<_DemoPaymentDialog> createState() => _DemoPaymentDialogState();
+}
+
+class _DemoPaymentDialogState extends State<_DemoPaymentDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(
+      text: widget.remaining == widget.remaining.truncateToDouble()
+          ? widget.remaining.toStringAsFixed(0)
+          : widget.remaining.toStringAsFixed(2),
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (!_formKey.currentState!.validate()) return;
+    final entered = double.parse(_controller.text.replaceAll(',', '').trim());
+    Navigator.pop(context, entered);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Record payment from ${widget.person}'),
+      content: Form(
+        key: _formKey,
+        child: TextFormField(
+          controller: _controller,
+          autofocus: true,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(
+            labelText: 'Payment amount',
+            prefixText: 'PKR ',
+            helperText: 'Remaining: ${widget.formattedRemaining}',
+          ),
+          validator: (value) {
+            final cleaned = (value ?? '').replaceAll(',', '').trim();
+            final entered = double.tryParse(cleaned);
+            if (entered == null ||
+                entered <= 0 ||
+                entered > widget.remaining) {
+              return 'Enter an amount up to ${widget.formattedRemaining}.';
+            }
+            return null;
+          },
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('Save payment')),
+      ],
+    );
+  }
+}
+
 class _DemoItem {
   _DemoItem({
     required this.name,
     required this.person,
     required this.icon,
     required this.due,
-    this.returned = false,
   });
 
   final String name;
   final String person;
   final IconData icon;
   final String due;
-  bool returned;
+  bool returned = false;
 }
