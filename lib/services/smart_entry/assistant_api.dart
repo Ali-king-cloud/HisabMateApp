@@ -16,6 +16,7 @@ class FirebaseAssistant implements AssistantApi {
   FirebaseAssistant(this.owner);
   final String owner;
   http.Client? _active;
+  static final _voiceAvailabilityCache = <String, MapEntry<DateTime, bool>>{};
   @override
   void cancel() {
     _active?.close();
@@ -95,6 +96,16 @@ class FirebaseAssistant implements AssistantApi {
       _request('interpretEntry', {'text': text});
 
   @override
-  Future<bool> voiceAvailable() async =>
-      (await _request('assistantStatus', {'check': true}))['voice'] == true;
+  Future<bool> voiceAvailable() async {
+    final now = DateTime.now();
+    final cached = _voiceAvailabilityCache[owner];
+    if (cached != null &&
+        now.difference(cached.key) < const Duration(seconds: 30)) {
+      return cached.value;
+    }
+    final available =
+        (await _request('assistantStatus', {'check': true}))['voice'] == true;
+    _voiceAvailabilityCache[owner] = MapEntry(now, available);
+    return available;
+  }
 }

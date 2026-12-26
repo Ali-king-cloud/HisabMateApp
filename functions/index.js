@@ -4,7 +4,7 @@ const { defineSecret } = require("firebase-functions/params");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 const { getFirestore } = require("firebase-admin/firestore");
-const { interpret, transcribe } = require("./providers");
+const { interpret, transcribe, groqAvailable } = require("./providers");
 initializeApp();
 const groq = defineSecret("GROQ_API_KEY");
 const gemini = defineSecret("GEMINI_API_KEY");
@@ -90,3 +90,38 @@ function endpoint(secret, voice) {
 }
 exports.voiceTranscript = endpoint(groq, true);
 exports.interpretEntry = endpoint(gemini, false);
+exports.assistantStatus = onRequest(
+  {
+    region: "us-central1",
+    timeoutSeconds: 10,
+    secrets: [groq],
+    maxInstances: 3,
+    concurrency: 8,
+    cors: true,
+  },
+  async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (req.method !== "POST") return res.sendStatus(405);
+    const token = /^Bearer (\S+)$/.exec(req.get("authorization") || "")?.[1];
+    if (!token) return res.sendStatus(401);
+    let uid;
+    try {
+      ({ uid } = await getAuth().verifyIdToken(token));
+    } catch {
+      return res.sendStatus(401);
+    }
+    if (
+      !req.is("application/json") ||
+      req.body?.check !== true ||
+      Object.keys(req.body).length !== 1
+    )
+      return res.sendStatus(400);
+    try {
+      if (!(await reserve(uid))) return res.sendStatus(429);
+      return res.json({ voice: await groqAvailable(groq.value()) });
+    } catch (error) {
+      console.error("Voice availability check failed.", error);
+      return res.json({ voice: false });
+    }
+  },
+);

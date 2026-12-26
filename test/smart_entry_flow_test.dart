@@ -12,7 +12,8 @@ import 'package:hisabmateapp/services/smart_entry/optional_hint.dart';
 import 'package:hisabmateapp/services/smart_entry/speech_orchestrator.dart';
 
 class TestController extends SmartEntryController {
-  TestController() : super('PKR');
+  TestController({this.voiceReady = true}) : super('PKR');
+  final bool voiceReady;
   @override
   void watchRecords() {
     // No Firebase listeners in the widget harness.
@@ -24,6 +25,9 @@ class TestController extends SmartEntryController {
     writes++;
     await gate.future;
   }
+
+  @override
+  Future<bool> cloudVoiceAvailable() async => voiceReady;
 
   final gate = Completer<void>();
   int writes = 0;
@@ -41,12 +45,17 @@ class Provider implements IntentProvider {
 }
 
 class TestSpeechOrchestrator extends SpeechOrchestrator {
+  TestSpeechOrchestrator({this.connected = false});
+  final bool connected;
+  int deviceSpeechStarts = 0;
   @override
-  Future<bool> networkConnected() async => true;
+  Future<bool> networkConnected() async => connected;
   @override
   Stream<bool> get networkChanges => const Stream<bool>.empty();
   @override
-  Future<void> startDeviceSpeech(ValueChanged<String> onTranscript) async {}
+  Future<void> startDeviceSpeech(ValueChanged<String> onTranscript) async {
+    deviceSpeechStarts++;
+  }
 }
 
 void main() {
@@ -182,6 +191,41 @@ void main() {
     expect(find.text('English'), findsNothing);
     expect(find.text('اردو'), findsNothing);
     expect(find.byType(mui.SwitchListTile), findsNothing);
+  });
+  testWidgets('uses device speech when Groq preflight is unavailable', (
+    t,
+  ) async {
+    t.view.physicalSize = const mui.Size(390, 844);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final controller = TestController(voiceReady: false);
+    final orchestrator = TestSpeechOrchestrator(connected: true);
+    await t.pumpWidget(
+      GetMaterialApp(
+        localizationsDelegates: const [
+          mui.DefaultMaterialLocalizations.delegate,
+        ],
+        builder: (context, child) => mui.Theme(
+          data: mui.ThemeData(primarySwatch: mui.Colors.green),
+          child: mui.ScaffoldMessenger(child: child!),
+        ),
+        home: mui.Scaffold(
+          body: SmartEntrySheet(
+            controller: controller,
+            orchestrator: orchestrator,
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(
+      find.text('Network connected · cloud speech unavailable'),
+      findsOneWidget,
+    );
+    await t.tap(find.byIcon(mui.Icons.mic_rounded));
+    await t.pumpAndSettle();
+    expect(orchestrator.deviceSpeechStarts, 1);
   });
   testWidgets(
     'Home keeps AI Assistant immediately above the existing add action',

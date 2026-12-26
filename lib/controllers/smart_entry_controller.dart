@@ -131,6 +131,22 @@ class SmartEntryController extends GetxController {
     refreshView();
   }
 
+  Future<bool> cloudVoiceAvailable() async {
+    try {
+      return await (api ??= FirebaseAssistant(
+        uid,
+      )).voiceAvailable().timeout(const Duration(seconds: 6));
+    } catch (error, stackTrace) {
+      developer.log(
+        'Cloud voice availability check failed.',
+        name: 'HisabMate.assistant',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return false;
+    }
+  }
+
   Future<String?> transcribe(Uint8List pcm, String language) async {
     cancelRequest();
     final id = _generation;

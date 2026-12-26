@@ -59,6 +59,7 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
   final speech = SpeechService.instance;
   late final SpeechOrchestrator orchestrator;
   String before = '';
+  bool networkConnected = false;
   bool online = false,
       connectionKnown = false,
       connectionFailed = false,
@@ -72,15 +73,18 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
   Future<void> checkConnection() async {
     try {
       final connected = await orchestrator.networkConnected();
+      final voiceReady = connected && await c.cloudVoiceAvailable();
       if (!mounted) return;
       setState(() {
-        online = connected;
+        networkConnected = connected;
+        online = voiceReady;
         connectionKnown = true;
         connectionFailed = false;
       });
     } catch (error, stackTrace) {
       if (!mounted) return;
       setState(() {
+        networkConnected = false;
         online = false;
         connectionKnown = true;
         connectionFailed = true;
@@ -235,14 +239,22 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
     networkSubscription = orchestrator.networkChanges.listen(
       (connected) {
         if (!mounted) return;
-        setState(() {
-          online = connected;
-          connectionKnown = true;
-        });
+        if (connected) {
+          setState(() => connectionKnown = false);
+          unawaited(checkConnection());
+        } else {
+          setState(() {
+            networkConnected = false;
+            online = false;
+            connectionKnown = true;
+            connectionFailed = false;
+          });
+        }
       },
       onError: (Object error, StackTrace stackTrace) {
         if (!mounted) return;
         setState(() {
+          networkConnected = false;
           online = false;
           connectionKnown = true;
           connectionFailed = true;
@@ -295,7 +307,7 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
   void submit() {
     FocusScope.of(context).unfocus();
     if (!listening) {
-      c.reviewInput(input.text, online: online);
+      c.reviewInput(input.text, online: networkConnected);
     }
   }
 
@@ -440,7 +452,7 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
                     ),
                     const SizedBox(height: 4),
                     const Text(
-                      'When connected, voice uses Groq. Unclear entries may be checked by Gemini after you tap Review.',
+                      'If available, voice uses Groq. Unclear entries may be checked by Gemini after you tap Review.',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: muted, fontSize: 12),
                     ),
@@ -494,7 +506,8 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
                   ],
                 const SizedBox(height: 16),
                 ConnectionIndicator(
-                  online: online,
+                  networkConnected: networkConnected,
+                  cloudAvailable: online,
                   activeLocalSpeech: !online && speech.active,
                   known: connectionKnown,
                   failed: connectionFailed,
@@ -731,13 +744,15 @@ class AudioWaveform extends StatelessWidget {
 class ConnectionIndicator extends StatelessWidget {
   const ConnectionIndicator({
     super.key,
-    required this.online,
+    required this.networkConnected,
+    required this.cloudAvailable,
     required this.activeLocalSpeech,
     required this.known,
     required this.failed,
   });
 
-  final bool online;
+  final bool networkConnected;
+  final bool cloudAvailable;
   final bool activeLocalSpeech;
   final bool known;
   final bool failed;
@@ -748,14 +763,16 @@ class ConnectionIndicator extends StatelessWidget {
         ? 'Connection unknown · device speech if supported'
         : !known
         ? 'Checking connection'
-        : online
-        ? 'Connected · cloud voice'
         : activeLocalSpeech
-        ? 'Offline · device speech active'
-        : 'Offline · device speech if supported';
+        ? 'Device speech active'
+        : !networkConnected
+        ? 'Offline · device speech if supported'
+        : cloudAvailable
+        ? 'Online · Groq voice ready'
+        : 'Network connected · cloud speech unavailable';
     final color = !known
         ? muted
-        : online && !failed
+        : cloudAvailable && !failed
         ? emerald
         : amber;
 
@@ -768,7 +785,15 @@ class ConnectionIndicator extends StatelessWidget {
           decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
         const SizedBox(width: 8),
-        Text(label, style: TextStyle(color: color, fontSize: 12)),
+        Flexible(
+          child: Text(
+            label,
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: color, fontSize: 12),
+          ),
+        ),
       ],
     );
   }
@@ -929,7 +954,7 @@ class _ReviewState extends State<ReviewCard> {
               ),
             if (r.saved)
               const Text(
-                'Sync runs in the background. Reopen Smart Entry to check pending repayments.',
+                'Sync runs in the background. Reopen AI Assistant to check pending repayments.',
               )
             else if (d.blocked)
               Text(d.question!, style: const TextStyle(color: red))

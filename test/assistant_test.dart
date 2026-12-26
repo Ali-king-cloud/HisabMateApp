@@ -29,8 +29,16 @@ class FakeApi implements AssistantApi {
   int calls = 0;
   bool offline = false;
   bool invalid = false;
+  bool voiceReady = true;
+  int availabilityChecks = 0;
   Completer<Map<String, dynamic>>? delayed;
   String transcript = '';
+  @override
+  Future<bool> voiceAvailable() async {
+    availabilityChecks++;
+    return voiceReady;
+  }
+
   @override
   Future<Map<String, dynamic>> understand(String text) async {
     calls++;
@@ -64,6 +72,14 @@ void main() {
     api = FakeApi();
     c = SmartEntryController('PKR', api: api, engine: engine);
   });
+  test(
+    'cloud voice preflight selects local mode when Groq is unavailable',
+    () async {
+      api.voiceReady = false;
+      expect(await c.cloudVoiceAvailable(), isFalse);
+      expect(api.availabilityChecks, 1);
+    },
+  );
   for (final e in {
     'علی سے ۵۰۰ ادھار لیے': Intent.borrowed,
     'I lent Ahmed 500': Intent.lent,

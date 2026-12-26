@@ -1,7 +1,13 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { transcribe, interpret, validate, wav } = require("./providers");
+const {
+  transcribe,
+  interpret,
+  validate,
+  wav,
+  groqAvailable,
+} = require("./providers");
 const text = "Ahmed ko 500 diye";
 const event = {
   source: text,
@@ -102,6 +108,23 @@ test("timeout, malformed response and rate limit fail closed", async () => {
     ),
   );
 });
+test("Groq preflight uses authenticated model discovery without transcription", async () => {
+  const ready = await groqAvailable("fixture", async (url, options) => {
+    assert.equal(new URL(url).pathname, "/openai/v1/models");
+    assert.equal(options.method, "GET");
+    assert.equal(options.headers.Authorization, "Bearer fixture");
+    return Response.json({ data: [{ id: "whisper-large-v3-turbo" }] });
+  });
+  assert.equal(ready, true);
+  assert.equal(
+    await groqAvailable("fixture", async () => new Response("", { status: 401 })),
+    false,
+  );
+  assert.equal(
+    await groqAvailable("fixture", async () => Response.json({ data: [] })),
+    false,
+  );
+});
 test("Firebase handlers refuse unauthenticated calls locally", async () => {
   const endpoints = require("./index");
   for (const handler of Object.values(endpoints)) {
@@ -136,6 +159,9 @@ test("loopback adapter passes bounded audio and text through both handlers", asy
   const localFetch = global.fetch;
   t.mock.method(global, "fetch", async (url, opts) => {
     if (new URL(url).hostname === "api.groq.com") {
+      if (new URL(url).pathname.endsWith("/models")) {
+        return Response.json({ data: [{ id: "whisper-large-v3-turbo" }] });
+      }
       assert.equal(opts.body.get("file").size, 32044);
       return Response.json({ text });
     }
@@ -174,6 +200,13 @@ test("loopback adapter passes bounded audio and text through both handlers", asy
   );
   assert.equal(second.status, 200);
   assert.deepEqual(await second.json(), result);
+  const status = await call(
+    "assistantStatus",
+    JSON.stringify({ check: true }),
+    "application/json",
+  );
+  assert.equal(status.status, 200);
+  assert.deepEqual(await status.json(), { voice: true });
   const extra = await call(
     "interpretEntry",
     JSON.stringify({ text, history: [] }),

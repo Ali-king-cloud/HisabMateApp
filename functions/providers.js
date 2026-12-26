@@ -186,4 +186,19 @@ async function transcribe(pcm, language, key, send = fetch) {
     throw Error("transcription");
   return { text: data.text };
 }
-module.exports = { interpret, transcribe, validate, wav };
+
+async function groqAvailable(key, send = fetch) {
+  const response = await send("https://api.groq.com/openai/v1/models", {
+    method: "GET",
+    headers: { Authorization: "Bearer " + key },
+    signal: AbortSignal.timeout(4000),
+  });
+  if (!response.ok) return false;
+  const result = await response.json();
+  return (
+    Array.isArray(result.data) &&
+    result.data.some((model) => model?.id === "whisper-large-v3-turbo")
+  );
+}
+
+module.exports = { interpret, transcribe, validate, wav, groqAvailable };
