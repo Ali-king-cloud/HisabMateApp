@@ -136,6 +136,24 @@ Search is restricted to authenticated clients and a maximum of 20 results per qu
 
 On acceptance, the same transaction writes a small reciprocal friend link under each user's `friends` subcollection. Those links are checked by Firestore rules before a group creator can add that friend. Removing a friendship does not remove existing group memberships; existing group members retain access to that group's shared records.
 
+### 3.2.3 `users/{uid}/notifications/{notificationId}`
+When a group expense is synced, the app writes an in-app notification for each linked HisabMate account included as a participant. Manually entered group members remain name-only and do not receive account notifications. Notifications are stored in the account inbox and appear in the app's notification screen and unread badge; this client-only implementation does not send push alerts while the app is closed.
+
+| Field | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `notificationId` | `string` | Yes | Stable ID based on the group expense |
+| `type` | `string` | Yes | `shared_expense` |
+| `title`, `body` | `string` | Yes | Notification text shown in the inbox |
+| `groupId`, `expenseId` | `string` | Yes | References to the originating shared group expense |
+| `groupName`, `expenseTitle` | `string` | Yes | Display labels |
+| `amount` | `number` | Yes | Full expense amount |
+| `share` | `number \| null` | No | This recipient's participant share |
+| `currency` | `string` | Yes | Group expense currency |
+| `senderUid`, `senderName` | `string` | Yes | Group member who recorded the expense |
+| `recipientUid` | `string` | Yes | Account that receives the notification |
+| `isRead` | `bool` | Yes | Inbox read state |
+| `createdAt` | `timestamp` | Yes | Server timestamp |
+
 ---
 
 ### 3.3 `groups/{groupId}`

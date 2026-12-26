@@ -60,6 +60,71 @@ service cloud.firestore {
     match /users/{uid} {
       allow read, write: if isOwner(uid);
 
+      match /notifications/{notificationId} {
+        function validGroupExpenseNotification() {
+          let groupId = request.resource.data.groupId;
+          let expenseId = request.resource.data.expenseId;
+          let expensePath = /databases/$(database)/documents/groups/$(groupId)/expenses/$(expenseId);
+          let groupDocumentPath = /databases/$(database)/documents/groups/$(groupId);
+          return isSignedIn()
+            && request.resource.data.keys().hasOnly([
+              'notificationId',
+              'type',
+              'title',
+              'body',
+              'groupId',
+              'expenseId',
+              'groupName',
+              'expenseTitle',
+              'amount',
+              'currency',
+              'share',
+              'senderUid',
+              'senderName',
+              'recipientUid',
+              'isRead',
+              'createdAt'
+            ])
+            && request.resource.data.notificationId == notificationId
+            && notificationId == 'group_expense_' + expenseId
+            && request.resource.data.type == 'shared_expense'
+            && request.resource.data.title is string
+            && request.resource.data.body is string
+            && request.resource.data.groupName is string
+            && request.resource.data.expenseTitle is string
+            && request.resource.data.amount is number
+            && request.resource.data.share is number
+            && request.resource.data.share >= 0
+            && request.resource.data.currency is string
+            && request.resource.data.senderUid == request.auth.uid
+            && request.resource.data.recipientUid == uid
+            && uid != request.auth.uid
+            && request.resource.data.isRead == false
+            && request.resource.data.createdAt == request.time
+            && exists(groupDocumentPath)
+            && request.auth.uid in get(groupDocumentPath).data.memberUids
+            && request.resource.data.groupName == get(groupDocumentPath).data.name
+            && exists(
+              /databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid)
+            )
+            && request.resource.data.senderName
+              == get(
+                /databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid)
+              ).data.name
+            && existsAfter(expensePath)
+            && getAfter(expensePath).data.createdByUid == request.auth.uid
+            && request.resource.data.expenseTitle == getAfter(expensePath).data.title
+            && request.resource.data.amount == getAfter(expensePath).data.amount
+            && request.resource.data.currency == getAfter(expensePath).data.currency
+            && getAfter(expensePath).data.participantMemberIds.hasAny([uid])
+            && uid in get(groupDocumentPath).data.memberUids;
+        }
+
+        allow read: if isOwner(uid);
+        allow create: if validGroupExpenseNotification();
+        allow update, delete: if isOwner(uid);
+      }
+
       match /friends/{friendUid} {
         allow read: if isOwner(uid);
         allow create, update: if isSignedIn()

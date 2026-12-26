@@ -294,6 +294,7 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
       context,
       MaterialPageRoute(
         builder: (context) => AddExpenseScreen(
+          groupId: groupId,
           availableMembers: members,
           controller: _controller,
           currency: currency,
