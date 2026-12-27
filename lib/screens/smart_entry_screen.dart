@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:developer' as developer;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform;
 
 import '../services/smart_entry/voice_capture.dart';
 
@@ -60,6 +61,7 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
   late final SpeechOrchestrator orchestrator;
   String before = '';
   bool networkConnected = false;
+  bool allowAndroidOnline = false;
   bool online = false,
       connectionKnown = false,
       connectionFailed = false,
@@ -104,7 +106,7 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
       orchestrator.startDeviceSpeech((text) {
         c.original = text;
         fill(text);
-      }),
+      }, allowOnline: networkConnected && allowAndroidOnline),
     );
   }
 
@@ -384,6 +386,19 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
                     onPressed: busy || !connectionKnown ? null : microphone,
                     onCancel: listening ? cancelVoice : null,
                   ),
+                  if (!kIsWeb &&
+                      defaultTargetPlatform == TargetPlatform.android &&
+                      networkConnected && !online)
+                    CheckboxListTile(
+                      value: allowAndroidOnline,
+                      onChanged: busy || listening
+                          ? null
+                          : (value) => setState(() => allowAndroidOnline = value == true),
+                      title: const Text('Use Android online speech'),
+                      subtitle: const Text(
+                        'If the mic stops, enable this and tap again. Android may send audio to your speech provider.',
+                      ),
+                    ),
                   if (c.processing && input.text.trim().isNotEmpty)
                     Container(
                       margin: const EdgeInsets.only(top: 12),
@@ -769,7 +784,7 @@ class ConnectionIndicator extends StatelessWidget {
         ? 'Offline · device speech if supported'
         : cloudAvailable
         ? 'Online · Groq voice ready'
-        : 'Network connected · cloud speech unavailable';
+        : 'Using phone speech · Groq unavailable';
     final color = !known
         ? muted
         : cloudAvailable && !failed

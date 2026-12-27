@@ -22,11 +22,14 @@ class SpeechOrchestrator {
     (states) => states.any((state) => state != ConnectivityResult.none),
   );
 
-  Future<void> startDeviceSpeech(ValueChanged<String> onTranscript) {
+  Future<void> startDeviceSpeech(
+    ValueChanged<String> onTranscript, {
+    bool allowOnline = false,
+  }) {
     final locale = WidgetsBinding.instance.platformDispatcher.locale;
     final language = locale.languageCode.toLowerCase().startsWith('ur')
         ? 'ur'
         : 'en';
-    return _deviceSpeech.start(language, false, onTranscript);
+    return _deviceSpeech.start(language, allowOnline, onTranscript);
   }
 }

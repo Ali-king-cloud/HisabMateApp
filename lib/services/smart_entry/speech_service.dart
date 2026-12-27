@@ -58,7 +58,9 @@ class SpeechService extends ChangeNotifier {
         );
         return;
       }
-      final locales = await _speech.locales();
+      // Android can recognize speech even when it reports no installed locales.
+      // Let the system pick its configured language for network recognition.
+      final locales = online ? <LocaleName>[] : await _speech.locales();
       if (id != _session || !active) return;
       final choices = locales
           .map((l) => l.localeId)
@@ -69,12 +71,6 @@ class SpeechService extends ChangeNotifier {
               .where((s) => s.replaceAll('-', '_') == '${language}_PK')
               .firstOrNull ??
           choices.firstOrNull;
-      if (locale == null) {
-        _finish(
-          'This language is unavailable. Install a speech pack or type instead.',
-        );
-        return;
-      }
       await _speech.listen(
         listenOptions: SpeechListenOptions(
           localeId: locale,

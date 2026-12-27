@@ -48,12 +48,15 @@ class TestSpeechOrchestrator extends SpeechOrchestrator {
   TestSpeechOrchestrator({this.connected = false});
   final bool connected;
   int deviceSpeechStarts = 0;
+  bool usedOnline = false;
   @override
   Future<bool> networkConnected() async => connected;
   @override
   Stream<bool> get networkChanges => const Stream<bool>.empty();
   @override
-  Future<void> startDeviceSpeech(ValueChanged<String> onTranscript) async {
+  Future<void> startDeviceSpeech(ValueChanged<String> onTranscript,
+      {bool allowOnline = false}) async {
+    usedOnline = allowOnline;
     deviceSpeechStarts++;
   }
 }
@@ -220,12 +223,18 @@ void main() {
     );
     await t.pumpAndSettle();
     expect(
-      find.text('Network connected · cloud speech unavailable'),
+      find.text('Using phone speech · Groq unavailable'),
       findsOneWidget,
     );
     await t.tap(find.byIcon(mui.Icons.mic_rounded));
     await t.pumpAndSettle();
     expect(orchestrator.deviceSpeechStarts, 1);
+    expect(orchestrator.usedOnline, isFalse);
+    await t.tap(find.text('Use Android online speech'));
+    await t.pumpAndSettle();
+    await t.tap(find.byIcon(mui.Icons.mic_rounded));
+    await t.pumpAndSettle();
+    expect(orchestrator.usedOnline, isTrue);
   });
   testWidgets(
     'Home keeps AI Assistant immediately above the existing add action',

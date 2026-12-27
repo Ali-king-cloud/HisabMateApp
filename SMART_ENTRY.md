@@ -34,6 +34,8 @@ Amounts include 5k, Rs. 5,000, PKR 4500, 1.5 lakh, sawa lakh, dedh lakh, dhai ha
 
 ## Voice setup and privacy
 
+On Android, if the network is connected but Groq is unavailable, select **Use Android online speech** and tap the microphone. This lets the system speech provider use its default language and send audio for recognition. The setting starts off each time the assistant opens. Leave it unchecked to request on-device recognition. If Android reports no matching installed language, the app tries the system default.
+
 Run `flutter pub get` and rebuild the native app. Android declares microphone access and recognition service discovery. iOS and macOS include speech and microphone purpose strings. macOS also declares audio input. The local speech adapter requests on-device recognition using the system language (English or Urdu) when the platform has that locale and speech pack. Online voice is sent to Groq only after the authenticated service preflight succeeds. Offline recognition is platform-provided, not bundled; use typed input when local recognition is unavailable. The app retains no audio files. Cancel restores the text before recording.
 
 ## Online assistant and local setup
