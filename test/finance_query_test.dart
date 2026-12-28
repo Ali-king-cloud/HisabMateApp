@@ -4,6 +4,19 @@ import 'package:hisabmateapp/models/debt_model.dart';
 import 'package:hisabmateapp/services/smart_entry/finance_query.dart';
 
 void main() {
+  test('conflicting currency and date qualifiers require clarification', () {
+    for (final q in [
+      'Who owes me in PKR in USD?',
+      'How much do I owe Ali tomorrow?',
+      'Due next 3 days',
+    ]) {
+      expect(
+        FinanceQuery.parse(q)?.kind,
+        FinanceQuestionKind.clarify,
+        reason: q,
+      );
+    }
+  });
   final now = DateTime(2026, 12, 28, 12);
   DebtModel debt(
     String person,

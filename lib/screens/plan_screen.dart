@@ -7,7 +7,7 @@ import '../database/ledger_repository.dart';
 import '../database/firestore_database.dart';
 import '../services/plans.dart';
 import '../services/ledger.dart';
-import 'ledger_screen.dart' show reviewFields, confirmAction;
+import '../widgets/finance_dialogs.dart';
 
 class PlanScreen extends StatelessWidget {
   const PlanScreen({super.key});
@@ -49,16 +49,18 @@ class PlanList extends StatelessWidget {
       (v) => Plan.validate(v, single: single),
       action: single ? 'Confirm paid' : 'Save plan',
     );
-    if (fields != null)
+    if (fields != null) {
       await c.refreshPlans(
         () =>
             single ? c.repo.resolve(plan!, fields) : c.repo.save(plan, fields),
       );
+    }
   }
 
   @override
   Widget build(BuildContext context) => GetBuilder<PlanController>(
     global: false,
+    dispose: (state) => state.controller?.onDelete(),
     init: PlanController(
       PlanRepository(LedgerRepository(Get.find<FirestoreDatabase>())),
     ),
@@ -131,10 +133,11 @@ class PlanList extends StatelessWidget {
                                   context,
                                   'Skip ${dayLabel(p.due)}?',
                                   'Skip',
-                                ))
+                                )) {
                                   await c.refreshPlans(
                                     () => c.repo.resolve(p, null),
                                   );
+                                }
                               },
                               child: const Text('Skip once'),
                             ),
@@ -148,10 +151,11 @@ class PlanList extends StatelessWidget {
                                 context,
                                 'Remove ${p.category} plan?',
                                 'Remove',
-                              ))
+                              )) {
                                 await c.refreshPlans(
                                   () => c.repo.save(p, null),
                                 );
+                              }
                             },
                             child: Text(p.bill ? 'Cancel series' : 'Remove'),
                           ),

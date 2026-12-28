@@ -322,6 +322,53 @@ void main() {
       expect(find.byIcon(mui.Icons.add), findsOneWidget);
     },
   );
+  testWidgets('320px scaled read-only answer with loading and empty records', (
+    t,
+  ) async {
+    t.view.physicalSize = const mui.Size(320, 640);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final c = TestController();
+    await t.pumpWidget(
+      GetMaterialApp(
+        localizationsDelegates: const [
+          mui.DefaultMaterialLocalizations.delegate,
+        ],
+        builder: (context, child) => mui.Theme(
+          data: mui.ThemeData(primarySwatch: mui.Colors.green),
+          child: mui.ScaffoldMessenger(child: child!),
+        ),
+        home: mui.MediaQuery(
+          data: const mui.MediaQueryData(
+            size: mui.Size(320, 640),
+            textScaler: mui.TextScaler.linear(1.35),
+          ),
+          child: mui.Scaffold(
+            body: SmartEntrySheet(
+              controller: c,
+              orchestrator: TestSpeechOrchestrator(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(mui.TextField).first, 'Who owes me?');
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.text('Review'));
+    await t.tap(find.text('Review'));
+    await t.pumpAndSettle();
+    expect(find.text('Money owed to you'), findsOneWidget);
+    expect(c.answer!.lines.first, contains('unavailable'));
+    c.debtsLoaded = true;
+    c.refreshView();
+    await t.pumpAndSettle();
+    expect(c.answer!.lines.first, contains('No matching'));
+    expect(c.writes, 0);
+    expect(find.text('Confirm & Save'), findsNothing);
+    expect(t.takeException(), isNull);
+  });
   testWidgets('narrow review requires confirmation', (t) async {
     final c = await render(t, 'Ali se 2 hazar udhaar liye');
     final button = find.text('Confirm & Save');

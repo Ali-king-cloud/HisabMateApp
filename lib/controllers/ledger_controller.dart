@@ -36,6 +36,10 @@ class LedgerController extends GetxController {
         _stream?.cancel();
         ledger = Ledger();
         recent.clear();
+        rows = [];
+        totals = {};
+        query = currency = '';
+        _receipt = null;
         update();
       }
     });
@@ -48,10 +52,10 @@ class LedgerController extends GetxController {
   List<Spending> rows = [];
   Map<String, int> totals = {};
   Iterable<String> get categories =>
-      ledger.filter().map((r) => r.category).toSet().take(6);
+      ledger.ordered.map((r) => r.category).toSet().take(6);
   Iterable<String> get currencies => {
     if (currency.isNotEmpty) currency,
-    ...ledger.filter().map((r) => r.currency),
+    ...ledger.ordered.map((r) => r.currency),
   };
   void filter({String? search, String? code, bool remember = false}) {
     query = search ?? query;
@@ -122,6 +126,7 @@ class LedgerController extends GetxController {
             .where((v) => v.trim().isNotEmpty)
             .toList(),
       );
+      if (expired || isClosed) return false;
       date = strictDay(fields['Date']!)!;
       filter(search: '', code: '', remember: true);
       reload();

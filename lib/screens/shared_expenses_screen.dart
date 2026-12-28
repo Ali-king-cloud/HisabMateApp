@@ -612,45 +612,46 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
                   ),
                 );
             }
-            return ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              children: [
-                if (expenses.any((e) => e.isPendingSync))
-                  const Text('Balances include pending expenses.'),
-                ...sections,
-                if (settlements.isNotEmpty) ...[
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(2, 14, 2, 8),
-                    child: Text(
-                      'Settlement history',
-                      style: TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                  ...settlements.map(
-                    (settlement) =>
-                        _settlementHistoryCard(settlement, currency),
-                  ),
-                ],
+            final header = <Widget>[
+              if (expenses.any((e) => e.isPendingSync))
+                const Text('Balances include pending expenses.'),
+              ...sections,
+              if (settlements.isNotEmpty) ...[
                 const Padding(
                   padding: EdgeInsets.fromLTRB(2, 14, 2, 8),
                   child: Text(
-                    'Expenses',
+                    'Settlement history',
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                 ),
-                if (expenses.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 20),
-                    child: Center(
-                      child: Text(
-                        'No expenses added yet',
-                        style: TextStyle(color: Colors.grey),
-                      ),
-                    ),
-                  )
-                else
-                  ...expenses.map(_expenseCard),
+                ...settlements.map(
+                  (settlement) => _settlementHistoryCard(settlement, currency),
+                ),
               ],
+              const Padding(
+                padding: EdgeInsets.fromLTRB(2, 14, 2, 8),
+                child: Text(
+                  'Expenses',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+              if (expenses.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 20),
+                  child: Center(
+                    child: Text(
+                      'No expenses added yet',
+                      style: TextStyle(color: Colors.grey),
+                    ),
+                  ),
+                ),
+            ];
+            return ListView.builder(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              itemCount: header.length + expenses.length,
+              itemBuilder: (_, index) => index < header.length
+                  ? header[index]
+                  : _expenseCard(expenses[index - header.length]),
             );
           },
         );
@@ -684,7 +685,7 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
             else
               ...suggestions.map((suggestion) {
                 final key =
-                    '$groupId:${suggestion.fromMemberId}:'
+                    '$groupId:$currency:${suggestion.fromMemberId}:'
                     '${suggestion.toMemberId}:${suggestion.amount}';
                 return ListTile(
                   contentPadding: EdgeInsets.zero,

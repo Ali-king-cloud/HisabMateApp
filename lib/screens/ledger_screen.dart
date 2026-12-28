@@ -1,3 +1,4 @@
+import '../widgets/finance_dialogs.dart';
 import '../services/receipt.dart';
 import '../database/local_database.dart' show PossibleDuplicate;
 import 'plan_screen.dart';
@@ -9,91 +10,6 @@ import '../controllers/ledger_controller.dart';
 import '../database/firestore_database.dart';
 import '../database/ledger_repository.dart';
 import '../services/ledger.dart';
-
-Future<bool> confirmAction(
-  BuildContext context,
-  String title,
-  String label,
-) async =>
-    await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(label),
-          ),
-        ],
-      ),
-    ) ??
-    false;
-
-Future<Map<String, String>?> reviewFields(
-  BuildContext context,
-  String title,
-  Map<String, String> fields,
-  String? Function(Map<String, String>) validate, {
-  String action = 'Save changes',
-  Map<String, String> hints = const {},
-}) async {
-  final values = {...fields};
-  String? problem;
-  return showDialog<Map<String, String>>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, refresh) => AlertDialog(
-        title: Text(title),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final field in fields.entries)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: TextFormField(
-                    initialValue: field.value,
-                    maxLines: field.key == 'Items' ? 5 : 1,
-                    decoration: InputDecoration(
-                      labelText: field.key,
-                      helperText: hints[field.key],
-                    ),
-                    onChanged: (v) => values[field.key] = v.trim(),
-                  ),
-                ),
-              if (problem != null)
-                Text(
-                  problem!,
-                  style: const TextStyle(color: Color(0xff9d3a23)),
-                ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              problem = validate(values);
-              if (problem == null) {
-                Navigator.pop(ctx, values);
-              } else {
-                refresh(() {});
-              }
-            },
-            child: Text(action),
-          ),
-        ],
-      ),
-    ),
-  );
-}
 
 class LedgerScreen extends StatelessWidget {
   const LedgerScreen({super.key});
@@ -161,6 +77,7 @@ class LedgerScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => GetBuilder<LedgerController>(
     global: false,
+    dispose: (state) => state.controller?.onDelete(),
     init: LedgerController(LedgerRepository(Get.find<FirestoreDatabase>())),
     builder: (c) => Scaffold(
       backgroundColor: const Color(0xfff6f7f2),

@@ -83,8 +83,9 @@ class PlanController extends GetxController {
   bool alert(Plan p) =>
       p.bill ? p.dueBy(DateTime.now()) : p.alert(used[p.id] ?? 0);
   String summary(Plan p) {
-    if (p.bill)
+    if (p.bill) {
       return '${alert(p) ? "Review due bill" : "Upcoming"} · ${dayLabel(p.due)}\nNext · ${dayLabel(p.occurrence(p.index + 1))}';
+    }
     final amount = used[p.id] ?? 0;
     return '${partial ? "Partial · " : ""}${p.currency} ${decimal(p.minor - amount)} remaining this ${p.period.name} · alert at ${p.threshold}%';
   }

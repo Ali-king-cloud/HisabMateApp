@@ -24,8 +24,9 @@ class PlanRepository {
     await ref.firestore.runTransaction((tx) async {
       ledger.check();
       final old = (await tx.get(ref)).data();
-      if (old?['version'] != previous?.version)
+      if (old?['version'] != previous?.version) {
         throw StateError('Refresh plans.');
+      }
       if (fields == null) {
         tx.delete(ref);
         return;
@@ -63,14 +64,17 @@ class PlanRepository {
     await ref.firestore.runTransaction((tx) async {
       ledger.check();
       final current = (await tx.get(ref)).data();
-      if (current == null || current['version'] != bill.version)
+      if (current == null || current['version'] != bill.version) {
         throw StateError('Bill changed. Refresh first.');
+      }
       if (reviewed != null) {
         if (!bill.dueBy(DateTime.now()) ||
-            Plan.validate(reviewed, single: true) != null)
+            Plan.validate(reviewed, single: true) != null) {
           throw StateError('Check bill details.');
-        if ((await tx.get(record)).exists)
+        }
+        if ((await tx.get(record)).exists) {
           throw StateError('Bill already recorded.');
+        }
         final amount = parseMinor(reviewed['Amount']!)!;
         tx.set(record, {
           'activityId': record.id,

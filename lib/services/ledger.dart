@@ -56,8 +56,9 @@ class Spending {
     if (category.trim().isEmpty ||
         minor <= 0 ||
         minor > maxMoneyMinor ||
-        !RegExp(r'^[A-Z]{3}$').hasMatch(currency))
+        !RegExp(r'^[A-Z]{3}$').hasMatch(currency)) {
       throw const FormatException('Check expense fields.');
+    }
   }
   final String id, category, currency, merchant;
   final int minor, revision;
@@ -75,10 +76,19 @@ class LedgerBatch {
 class Ledger {
   final _indexed = <String, Spending>{};
   bool partial = false, more = true;
+  List<Spending>? _ordered;
+  List<Spending> get ordered =>
+      _ordered ??= (_indexed.values.toList()
+        ..sort((a, b) {
+          final date = b.date.compareTo(a.date);
+          return date != 0 ? date : b.id.compareTo(a.id);
+        }));
   void append(LedgerBatch batch, Window window) {
+    _ordered = null;
     for (final row in batch.rows) {
-      if (window.contains(row.date) && _indexed[row.id]?.pending != true)
+      if (window.contains(row.date) && _indexed[row.id]?.pending != true) {
         _indexed[row.id] = row;
+      }
     }
     partial |= batch.partial;
     more = batch.more;
@@ -86,14 +96,14 @@ class Ledger {
 
   List<Spending> filter([String query = '', String currency = '']) {
     final q = query.toLowerCase().trim();
-    return _indexed.values
+    return ordered
         .where(
           (r) =>
               (currency.isEmpty || r.currency == currency) &&
-              ('${r.category} ${r.merchant}'.toLowerCase().contains(q)),
+              (q.isEmpty ||
+                  '${r.category} ${r.merchant}'.toLowerCase().contains(q)),
         )
-        .toList()
-      ..sort((a, b) => b.date.compareTo(a.date));
+        .toList();
   }
 
   static Map<String, int> totals(Iterable<Spending> rows) {
@@ -111,14 +121,17 @@ DateTime? strictDay(String text) {
 }
 
 String? validateExpense(Map<String, String> values, {bool future = false}) {
-  if (values['Category']!.isEmpty || parseMinor(values['Amount']!) == null)
+  if (values['Category']!.isEmpty || parseMinor(values['Amount']!) == null) {
     return 'Enter a category and a positive amount with up to two decimals.';
-  if (!RegExp(r'^[A-Z]{3}$').hasMatch(values['Currency']!.toUpperCase()))
+  }
+  if (!RegExp(r'^[A-Z]{3}$').hasMatch(values['Currency']!.toUpperCase())) {
     return 'Use a three-letter currency.';
+  }
   if (values.containsKey('Date')) {
     final date = strictDay(values['Date']!);
-    if (date == null || !future && date.isAfter(DateTime.now()))
+    if (date == null || !future && date.isAfter(DateTime.now())) {
       return 'Check the date (YYYY-MM-DD).';
+    }
   }
   return null;
 }

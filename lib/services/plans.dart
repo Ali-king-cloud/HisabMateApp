@@ -17,8 +17,9 @@ class Plan {
         threshold < 1 ||
         threshold > 100 ||
         index < 0 ||
-        !RegExp(r'^[A-Z]{3}$').hasMatch(currency))
+        !RegExp(r'^[A-Z]{3}$').hasMatch(currency)) {
       throw ArgumentError('Check plan fields.');
+    }
   }
   final String id, category, currency;
   final int minor, index, threshold, version;
@@ -27,12 +28,13 @@ class Plan {
   bool get bill => anchor != null;
   DateTime occurrence(int n) {
     final d = anchor!;
-    if (period != Period.month)
+    if (period != Period.month) {
       return DateTime(
         d.year,
         d.month,
         d.day + n * (period == Period.day ? 1 : 7),
       );
+    }
     final last = DateTime(d.year, d.month + n + 1, 0);
     return DateTime(last.year, last.month, d.day.clamp(1, last.day));
   }
@@ -84,12 +86,14 @@ class Plan {
   static String? validate(Map<String, String> fields, {bool single = false}) {
     final message = validateExpense(fields, future: !single);
     if (message != null) return message;
-    if (!single && !Period.values.any((p) => p.name == fields['Period']))
+    if (!single && !Period.values.any((p) => p.name == fields['Period'])) {
       return 'Use day, week or month.';
+    }
     if (fields.containsKey('Alert %')) {
       final n = int.tryParse(fields['Alert %']!);
-      if (n == null || n < 1 || n > 100)
+      if (n == null || n < 1 || n > 100) {
         return 'Choose a percentage from 1 to 100.';
+      }
     }
     return null;
   }

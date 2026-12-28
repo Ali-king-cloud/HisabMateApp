@@ -57,7 +57,7 @@ class Receipt {
       final value = price.firstMatch(line);
       if (value == null) continue;
       final minor = parseMinor(
-        value[1]!.replaceAll(',', '') + '.' + (value[2] ?? '00'),
+        '${value[1]!.replaceAll(',', '')}.${value[2] ?? '00'}',
       );
       if (minor == null) continue;
       if (total.hasMatch(line)) {

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:typed_data';
 
+import '../services/money.dart';
 import '../services/smart_entry/assistant_api.dart';
 import '../services/smart_entry/financial_context.dart';
 import '../services/smart_entry/finance_query.dart';
@@ -23,9 +24,16 @@ import 'friends_controller.dart';
 import 'shared_expenses_controller.dart';
 import 'borrowed_items_controller.dart';
 
-int balance(DebtModel debt) =>
-    ((debt.remainingAmount ?? debt.totalAmount - debt.paidAmount) * 100)
-        .round();
+int balance(DebtModel debt) {
+  try {
+    return moneyMinor(
+      debt.remainingAmount ?? debt.totalAmount - debt.paidAmount,
+    );
+  } on ArgumentError {
+    return 0;
+  }
+}
+
 List<DebtModel> matchingDebts(SmartDraft d, Iterable<DebtModel> debts) => debts
     .where(
       (x) =>
@@ -53,6 +61,21 @@ class Review {
   StreamSubscription<List<GroupMemberModel>>? listener;
   List<GroupMemberModel> get participants =>
       members.where((m) => selected.contains(m.memberId)).toList();
+  List<(String, int)> get sharePreview {
+    final people = participants;
+    if (people.isEmpty ||
+        d.minor == null ||
+        d.minor! <= 0 ||
+        d.minor! > maxMoneyMinor) {
+      return [];
+    }
+    final shares = allocateMinor(d.minor!, List.filled(people.length, 1));
+    return [
+      for (final (index, member) in people.indexed)
+        (member.name, shares[index]),
+    ];
+  }
+
   GroupMemberModel? get paidBy =>
       members.where((m) => payer != null && m.memberId == payer).firstOrNull;
   DebtModel? target(List<DebtModel> debts) {
@@ -80,6 +103,9 @@ class Review {
     if (d.intent == Intent.shared) {
       if (!groups.any((g) => g.groupId == group && g.currency == d.currency)) {
         return 'Choose an existing group with the same currency.';
+      }
+      if (selected.length != participants.length) {
+        return 'Group members changed. Select the group again.';
       }
       if (paidBy == null || participants.length < 2) {
         return 'Choose a payer and at least two participants.';
@@ -177,6 +203,7 @@ class SmartEntryController extends GetxController {
       r.listener?.cancel();
     }
     _cache.clear();
+    _recent.removeWhere((key, _) => key.startsWith('[${jsonEncode(uid)},'));
     memory.aliases.clear();
     memory.remember([]);
     _previousQuestion = activeQuestion = null;
@@ -259,8 +286,7 @@ class SmartEntryController extends GetxController {
     if (expired || processing || transcribing || reviews.any((r) => r.saving)) {
       return;
     }
-    final query = FinanceQuery.parse(input, previous: _previousQuestion);
-    parse(input);
+    final query = parse(input);
     if (query != null) {
       _showQuestion(query);
       return;
@@ -319,6 +345,7 @@ class SmartEntryController extends GetxController {
         alias.toLowerCase(),
         name,
       );
+      if (disposed || expired) return;
       if (name == null) {
         memory.aliases.remove(alias.toLowerCase());
       } else {
@@ -499,8 +526,8 @@ class SmartEntryController extends GetxController {
     }
   }
 
-  void parse(String input, {bool review = false}) {
-    if (expired) return;
+  FinanceQuestion? parse(String input, {bool review = false}) {
+    if (expired) return null;
     cancelRequest();
     for (final r in reviews) {
       r.listener?.cancel();
@@ -512,7 +539,7 @@ class SmartEntryController extends GetxController {
       preview = [];
       if (review) _showQuestion(query);
       refreshView();
-      return;
+      return query;
     }
     preview = memory.parse(engine ??= SmartEntryEngine(), input, currency);
     if (review) {
@@ -521,6 +548,7 @@ class SmartEntryController extends GetxController {
       memory.remember(preview);
     }
     refreshView();
+    return null;
   }
 
   void selectGroup(Review r, String id) {

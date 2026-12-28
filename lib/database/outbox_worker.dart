@@ -9,8 +9,9 @@ class OutboxWorker {
   final _running = <String, Future<void>>{};
   final _again = <String>{};
   Future<void> manage(String uid, Future<void> Function() change) async {
-    if (_running.containsKey(uid))
+    if (_running.containsKey(uid)) {
       throw StateError('Sync is running. Try again when it finishes.');
+    }
     final done = Completer<void>();
     _running[uid] = done.future;
     try {

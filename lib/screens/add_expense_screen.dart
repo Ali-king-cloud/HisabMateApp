@@ -209,8 +209,9 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
           ],
         ),
       );
-      if (mounted && ok == true)
+      if (mounted && ok == true) {
         Navigator.pop<ExpenseModel>(context, expenseData);
+      }
     } on ArgumentError catch (error) {
       showMessage(error.message.toString());
     }

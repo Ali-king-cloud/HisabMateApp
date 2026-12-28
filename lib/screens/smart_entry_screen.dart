@@ -1025,7 +1025,10 @@ class _ReviewState extends State<ReviewCard> {
   @override
   Widget build(BuildContext context) {
     final shared = d.intent == Intent.shared;
-    final show = edit || d.question != null;
+    final show =
+        edit ||
+        d.question != null ||
+        ((d.intent.loan || d.intent.item) && c.matches(d.person).length > 1);
     final problem = c.validate(r);
     final options = matchingDebts(d, c.debts);
     final summary = [
@@ -1328,11 +1331,8 @@ class _ReviewState extends State<ReviewCard> {
                         ),
                     ],
                   ),
-                  if (d.minor != null)
-                    for (final e in r.participants.asMap().entries)
-                      Text(
-                        '${e.value.name} · ${money(d.minor! ~/ r.participants.length + (e.key < d.minor! % r.participants.length ? 1 : 0))}',
-                      ),
+                  for (final (name, minor) in r.sharePreview)
+                    Text('$name · ${money(minor)}'),
                 ],
               ],
               if (r.error != null)

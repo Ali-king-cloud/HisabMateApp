@@ -32,11 +32,17 @@ class LedgerRepository {
   Stream<LedgerBatch> pages(Window w) async* {
     check();
     final pending = await DatabaseHelper.instance.getPendingWrites(uid: uid);
-    yield LedgerBatch([
-      for (final row in pending)
-        if (row.entity == 'personal_expense')
-          _read(row.documentId, row.payload, pending: true),
-    ], more: true);
+    yield LedgerBatch(
+      [
+        for (final row in pending)
+          if (row.entity == 'personal_expense' && row.failure == null)
+            _read(row.documentId, row.payload, pending: true),
+      ],
+      more: true,
+      partial: pending.any(
+        (w) => w.entity == 'personal_expense' && w.failure != null,
+      ),
+    );
     const size = 60;
     final query = _records
         .where('spentAt', isGreaterThanOrEqualTo: w.start, isLessThan: w.end)
@@ -68,16 +74,18 @@ class LedgerRepository {
     check();
     if (old.pending ||
         next != null &&
-            (next.id != old.id || next.date.isAfter(DateTime.now())))
+            (next.id != old.id || next.date.isAfter(DateTime.now()))) {
       throw StateError('Check expense before updating.');
+    }
     final ref = _records.doc(old.id);
     await ref.firestore.runTransaction((tx) async {
       check();
       final data = (await tx.get(ref)).data();
       if (data == null ||
           data['type'] != 'personal_expense' ||
-          (data['revision'] ?? 0) != old.revision)
+          (data['revision'] ?? 0) != old.revision) {
         throw StateError('Expense changed. Refresh first.');
+      }
       if (next == null) {
         tx.delete(ref);
       } else {

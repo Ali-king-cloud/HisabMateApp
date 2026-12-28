@@ -899,8 +899,8 @@ class FirestoreDatabase {
         'currency': currency,
         'status': 'Paid',
         'spentAt': spentAt,
-        if (merchant != null) 'merchant': merchant,
-        if (receiptItems != null) 'receiptItems': receiptItems,
+        'merchant': ?merchant,
+        'receiptItems': ?receiptItems,
       },
     );
     _syncInBackground(uid);

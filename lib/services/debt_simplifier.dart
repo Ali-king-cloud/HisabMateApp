@@ -32,8 +32,9 @@ class DebtSimplifier {
       for (final m in members)
         if (m.memberId != null) m.memberId!,
     };
-    if (ids.length != members.length)
+    if (ids.length != members.length) {
       throw StateError('Review group membership.');
+    }
     final byName = <String, List<String>>{};
     for (final m in members) {
       (byName[m.name.trim().toLowerCase()] ??= []).add(m.memberId!);
@@ -46,8 +47,9 @@ class DebtSimplifier {
     }
 
     Map<String, int> bucket(String code) {
-      if (!RegExp(r'^[A-Z]{3}$').hasMatch(code))
+      if (!RegExp(r'^[A-Z]{3}$').hasMatch(code)) {
         throw StateError('Review currency.');
+      }
       return result[code] ??= {for (final id in ids) id: 0};
     }
 
@@ -63,8 +65,9 @@ class DebtSimplifier {
       for (final p in e.participants) {
         final id = resolve(p.memberId, p.name);
         final share = moneyMinor(p.share);
-        if (!seen.add(id) || share < 0)
+        if (!seen.add(id) || share < 0) {
           throw StateError('Review participants.');
+        }
         balances[id] = balances[id]! - share;
         left -= share;
       }
@@ -86,8 +89,9 @@ class DebtSimplifier {
       balances[to] = balances[to]! - amount;
     }
     for (final row in result.values) {
-      if (row.values.fold<int>(0, (a, b) => a + b) != 0)
+      if (row.values.fold<int>(0, (a, b) => a + b) != 0) {
         throw StateError('Unbalanced group.');
+      }
     }
     return result;
   }
@@ -111,8 +115,9 @@ class DebtSimplifier {
     required Map<String, int> balances,
     required List<GroupMemberModel> members,
   }) {
-    if (balances.values.fold<int>(0, (a, b) => a + b) != 0)
+    if (balances.values.fold<int>(0, (a, b) => a + b) != 0) {
       throw StateError('Unbalanced group.');
+    }
     return _transfers(balances, members);
   }
 

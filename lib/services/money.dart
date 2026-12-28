@@ -121,7 +121,8 @@ int validatedPayment(DebtModel debt, int minor, DateTime date) {
           moneyMinor(debt.remainingAmount!) != total - paid) {
     throw StateError('Check the debt and outstanding balance.');
   }
-  if (date.isAfter(DateTime.now()) || debt.issuedDate?.isAfter(date) == true)
+  if (date.isAfter(DateTime.now()) || debt.issuedDate?.isAfter(date) == true) {
     throw StateError('Check the repayment date.');
+  }
   return paid + minor;
 }

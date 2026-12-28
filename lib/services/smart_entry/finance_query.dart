@@ -49,13 +49,20 @@ class FinanceQuery {
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
 
+  static const _name = r"([a-zà-ÿء-ی][a-zà-ÿء-ی .'-]{0,59})";
   static FinanceQuestion? parse(String raw, {FinanceQuestion? previous}) {
     final s = _clean(raw).replaceAll('paisay', 'paise').replaceAll('۷', '7');
     final filter = RegExp(
       r' (?:in |mein )?(rs|rupees|pkr|usd|dollars|eur|euros|gbp|روپے)$',
     ).firstMatch(s);
     if (filter != null) {
-      final q = parse(s.substring(0, filter.start), previous: previous);
+      final head = s.substring(0, filter.start);
+      final q = parse(head, previous: previous);
+      if (q?.currency != null &&
+          !head.startsWith('what about') &&
+          head != 'same person') {
+        return const FinanceQuestion(FinanceQuestionKind.clarify);
+      }
       if (q != null &&
           [
             FinanceQuestionKind.owedToMe,
@@ -89,36 +96,35 @@ class FinanceQuery {
       return const FinanceQuestion(FinanceQuestionKind.clarify);
     }
     final hasQuestion = raw.contains('?') || raw.contains('؟');
-    const name = r"([a-zà-ÿء-ی][a-zà-ÿء-ی .'-]{0,59})";
     if (s == 'mujhe kitne paise dene hain' ||
         s == 'mujhe kitne pese dene hain') {
       return const FinanceQuestion(FinanceQuestionKind.iOwe);
     }
-    final rules = <FinanceQuestionKind, List<String>>{
+    const rules = <FinanceQuestionKind, List<String>>{
       FinanceQuestionKind.owedToMe: [
         r'who owes me(?: money)?',
         r'(?:show |list )?(?:my )?receivables',
         r'what am i owed',
-        '$name owes me how much',
-        '$name نے (?:مجھے )?کتنے پیسے دینے ہیں',
+        '$_name owes me how much',
+        '$_name نے (?:مجھے )?کتنے پیسے دینے ہیں',
         r'how much (?:am i owed|do people owe me)',
         r'(?:mujhe|mere) kitne (?:paise|pese) (?:milne|lene) hain',
         r'kis ne mujhe paise dene hain',
         r'مجھے کس نے پیسے دینے ہیں',
         r'مجھے کتنے پیسے لینے ہیں',
-        'how much does $name owe me',
-        '$name ne (?:mujhe )?kitne (?:paise|pese) dene hain',
+        'how much does $_name owe me',
+        '$_name ne (?:mujhe )?kitne (?:paise|pese) dene hain',
       ],
       FinanceQuestionKind.iOwe: [
         r'who do i owe(?: money)?',
         r'(?:show |list )?(?:my )?payables',
-        'مجھے $name کو کتنے پیسے دینے ہیں',
+        'مجھے $_name کو کتنے پیسے دینے ہیں',
         r'how much do i owe',
         r'mujhe kitne (?:paise|pese) dene hain',
         r'mera kitna udhar hai',
         r'مجھے کتنے پیسے دینے ہیں',
-        'how much do i owe $name',
-        'mujhe $name ko kitne (?:paise|pese) dene hain',
+        'how much do i owe $_name',
+        'mujhe $_name ko kitne (?:paise|pese) dene hain',
       ],
       FinanceQuestionKind.overdue: [
         r'(?:show )?(?:my )?overdue (?:debts|loans)',
@@ -162,14 +168,18 @@ class FinanceQuery {
                   : null,
             );
           }
-          return FinanceQuestion(
-            entry.key,
-            person: match.groupCount == 0 ? null : match[1],
-          );
+          final person = match.groupCount == 0 ? null : match[1];
+          if (person != null &&
+              RegExp(
+                r'\b(and|or|yesterday|tomorrow|today|last|next|in|for|on|this)\b',
+              ).hasMatch(person)) {
+            return const FinanceQuestion(FinanceQuestionKind.clarify);
+          }
+          return FinanceQuestion(entry.key, person: person);
         }
       }
     }
-    final follow = RegExp('^what about $name\$', unicode: true).firstMatch(s);
+    final follow = RegExp('^what about $_name\$', unicode: true).firstMatch(s);
     if (follow != null &&
         (previous?.kind == FinanceQuestionKind.owedToMe ||
             previous?.kind == FinanceQuestionKind.iOwe)) {
