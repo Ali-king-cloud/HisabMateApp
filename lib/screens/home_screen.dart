@@ -1,3 +1,5 @@
+import 'ledger_screen.dart';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:get/get.dart';
@@ -407,12 +409,11 @@ class HomeScreen extends StatelessWidget {
                           Navigator.push(
                             context,
                             MaterialPageRoute(
-                              builder: (context) =>
-                                  const SharedExpensesScreen(),
+                              builder: (context) => const LedgerScreen(),
                             ),
                           );
                         },
-                        child: const Text('View All'),
+                        child: const Text('My expenses'),
                       ),
                     ],
                   ),

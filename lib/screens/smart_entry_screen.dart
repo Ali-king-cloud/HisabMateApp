@@ -1,3 +1,5 @@
+import 'ledger_screen.dart';
+
 import 'dart:async';
 import 'dart:developer' as developer;
 
@@ -1088,6 +1090,15 @@ class _ReviewState extends State<ReviewCard> {
                   fontWeight: FontWeight.w600,
                   color: ink,
                 ),
+              ),
+            if ((r.saved && d.personal) ||
+                d.reasons.any((v) => v.contains('Saved records cannot')))
+              TextButton(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const LedgerScreen()),
+                ),
+                child: const Text('Review personal expenses'),
               ),
             if (!r.saved && d.relatedTo != null)
               Text(
