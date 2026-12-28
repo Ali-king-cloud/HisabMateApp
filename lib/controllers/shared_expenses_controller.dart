@@ -112,13 +112,15 @@ class SharedExpensesController {
       throw ArgumentError('A title and positive amount are required.');
     }
     final total = moneyMinor(amount);
-    if (total <= 0 || payer.memberId == null) {
+    if (total <= 0 ||
+        (payer.memberId?.trim().isEmpty ?? true) ||
+        !RegExp(r'^[A-Z]{3}$').hasMatch(currency)) {
       throw ArgumentError('Valid amount and payer required.');
     }
     if (participants.isEmpty || participants.length > 100) {
       throw ArgumentError('At least one participant is required.');
     }
-    if (participants.any((member) => member.memberId == null) ||
+    if (participants.any((member) => member.memberId?.trim().isEmpty ?? true) ||
         participants.map((member) => member.memberId).toSet().length !=
             participants.length) {
       throw ArgumentError('Every participant must have a member ID.');

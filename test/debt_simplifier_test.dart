@@ -11,6 +11,44 @@ void main() {
     GroupMemberModel(memberId: 'noor', name: 'Noor'),
   ];
 
+  test('integer balances conserve each currency and reject damaged splits', () {
+    ExpenseModel row(String currency, double amount) => ExpenseModel(
+      currency: currency,
+      title: 'Food',
+      amount: amount,
+      payerMemberId: 'ali',
+      payerName: 'Ali',
+      participants: const [
+        MemberSplitModel(memberId: 'sara', name: 'Sara', share: 0.03),
+      ],
+    );
+    final groups = DebtSimplifier.grouped(
+      expenses: [row('USD', 0.03), row('PKR', 0.03)],
+      members: members,
+      settlements: [],
+      groupCurrency: 'PKR',
+    );
+    expect(groups.keys, containsAll(['USD', 'PKR']));
+    for (final g in groups.values) {
+      expect(g.values.reduce((a, b) => a + b), 0);
+      expect(
+        DebtSimplifier.simplifyMinor(
+          balances: g,
+          members: members,
+        ).single.amount,
+        0.03,
+      );
+    }
+    expect(
+      () => DebtSimplifier.grouped(
+        expenses: [row('PKR', 0.04)],
+        members: members,
+        settlements: [],
+        groupCurrency: 'PKR',
+      ),
+      throwsStateError,
+    );
+  });
   test('calculates balances and suggests group transfers', () {
     const expenses = <ExpenseModel>[
       ExpenseModel(
