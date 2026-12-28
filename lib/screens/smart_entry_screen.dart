@@ -323,7 +323,7 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
       text: s,
       selection: TextSelection.collapsed(offset: s.length),
     );
-    c.parse(s);
+    c.inputChanged();
   }
 
   void submit() {
@@ -539,7 +539,7 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
                       textDirection: direction(input.text),
                       textInputAction: TextInputAction.done,
                       onSubmitted: (_) => submit(),
-                      onChanged: (s) => c.parse(s),
+                      onChanged: (s) => c.inputChanged(),
                       decoration: InputDecoration(
                         hintText: 'Ask who owes you, or describe a payment…',
                         counterText: '',

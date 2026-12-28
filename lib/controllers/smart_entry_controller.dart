@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import '../services/money.dart';
 import '../services/smart_entry/assistant_api.dart';
 import '../services/smart_entry/financial_context.dart';
+import '../services/smart_entry/assistant_session.dart';
 import '../services/smart_entry/finance_query.dart';
 
 import 'package:get/get.dart';
@@ -147,10 +148,12 @@ class Review {
 }
 
 class SmartEntryController extends GetxController {
-  SmartEntryController(this.currency, {this.engine, this.api});
+  SmartEntryController(this.currency, {SmartEntryEngine? engine, this.api})
+    : session = AssistantSession(currency, engine: engine);
   AssistantApi? api;
-  final memory = FinancialContext();
-  final _cache = <String, Map<String, dynamic>>{};
+  AssistantApi _connect() => api ??= FirebaseAssistant(uid);
+  final AssistantSession session;
+  FinancialContext get memory => session.memory;
   String? original, notice;
   bool processing = false, transcribing = false, retryable = false;
   bool transcriptionFailed = false;
@@ -202,11 +205,10 @@ class SmartEntryController extends GetxController {
     for (final r in reviews) {
       r.listener?.cancel();
     }
-    _cache.clear();
+    session.clear();
+    _clearAnswer();
     _recent.removeWhere((key, _) => key.startsWith('[${jsonEncode(uid)},'));
-    memory.aliases.clear();
-    memory.remember([]);
-    _previousQuestion = activeQuestion = null;
+    activeQuestion = null;
     reviews.clear();
     preview = [];
     debts = [];
@@ -220,7 +222,7 @@ class SmartEntryController extends GetxController {
     cancelRequest();
   }
 
-  void cancelRequest() {
+  void cancelRequest({bool notify = true}) {
     _generation++;
     api?.cancel();
     processing = false;
@@ -228,7 +230,7 @@ class SmartEntryController extends GetxController {
     transcriptionFailed = false;
     retryable = false;
     notice = null;
-    refreshView();
+    if (notify) refreshView();
   }
 
   Future<bool> cloudVoiceAvailable() async {
@@ -248,7 +250,7 @@ class SmartEntryController extends GetxController {
   }
 
   Future<String?> transcribe(Uint8List pcm, String language) async {
-    cancelRequest();
+    cancelRequest(notify: false);
     final id = _generation;
     transcribing = true;
     refreshView();
@@ -286,29 +288,27 @@ class SmartEntryController extends GetxController {
     if (expired || processing || transcribing || reviews.any((r) => r.saving)) {
       return;
     }
-    final query = parse(input);
-    if (query != null) {
-      _showQuestion(query);
+    if (disposed) return;
+    inputChanged(notify: false);
+    final result = session.route(input);
+    if (result is Question) {
+      _showQuestion(result.query);
       return;
     }
-    _previousQuestion = null;
+    final entry = result as Entry;
+    preview = entry.drafts;
     final id = _generation;
     if (online && memory.needsHelp(preview)) {
       processing = true;
       refreshView();
       try {
-        final response =
-            _cache[input] ??
-            await (api ??= FirebaseAssistant(uid)).understand(input);
-        if (disposed || id != _generation) {
-          return;
-        }
-        final fresh = memory.parse(engine!, input, currency);
-        preview = memory.merge(input, response, fresh, engine!, currency);
-        if (_cache.length >= 8) {
-          _cache.remove(_cache.keys.first);
-        }
-        _cache[input] = response;
+        final refined = await session.refine(
+          entry,
+          _connect,
+          current: () => !disposed && id == _generation,
+        );
+        if (refined == null) return;
+        preview = refined;
       } catch (error, stackTrace) {
         if (disposed || id != _generation) {
           return;
@@ -331,7 +331,7 @@ class SmartEntryController extends GetxController {
       return;
     }
     reviews.addAll(preview.map(Review.new));
-    memory.remember(preview);
+    session.rememberEntry(preview);
     refreshView();
   }
 
@@ -369,7 +369,6 @@ class SmartEntryController extends GetxController {
   }
 
   final String currency;
-  SmartEntryEngine? engine;
   final reviews = <Review>[];
   List<SmartDraft> preview = [];
   String? warning;
@@ -382,14 +381,37 @@ class SmartEntryController extends GetxController {
       groupsLoaded = false,
       itemsLoaded = false,
       pendingLoaded = false;
-  FinanceQuestion? _previousQuestion, activeQuestion;
+  FinanceQuestion? activeQuestion;
+
+  // Record streams publish a new list on each snapshot. Keep only the last
+  // projection, including the resolved alias and local calendar day.
+  Record? _answerKey;
+  FinanceAnswer? _answer;
+  void _clearAnswer() {
+    _answerKey = null;
+    _answer = null;
+  }
 
   FinanceAnswer? get answer {
     final question = activeQuestion;
     if (question == null) return null;
-    return FinanceQuery.answer(
+    final now = DateTime.now();
+    final key = (
       question,
-      now: DateTime.now(),
+      now.year,
+      now.month,
+      now.day,
+      debtsLoaded ? debts : null,
+      groupsLoaded ? groups : null,
+      itemsLoaded ? items : null,
+      pendingLoaded ? payments.length : null,
+      memory.aliases[question.person],
+    );
+    if (key == _answerKey) return _answer;
+    _answerKey = key;
+    return _answer = FinanceQuery.answer(
+      question,
+      now: now,
       debts: debtsLoaded ? debts : null,
       groups: groupsLoaded ? groups : null,
       items: itemsLoaded ? items : null,
@@ -400,10 +422,7 @@ class SmartEntryController extends GetxController {
 
   void _showQuestion(FinanceQuestion query) {
     activeQuestion = query;
-    _previousQuestion = query.kind == FinanceQuestionKind.unsupported
-        ? null
-        : query;
-    memory.remember([]);
+    session.rememberQuestion(query);
     refreshView();
   }
 
@@ -526,26 +545,35 @@ class SmartEntryController extends GetxController {
     }
   }
 
-  FinanceQuestion? parse(String input, {bool review = false}) {
-    if (expired) return null;
-    cancelRequest();
+  void inputChanged({bool notify = true}) {
+    if (expired || disposed) return;
+    cancelRequest(notify: false);
     for (final r in reviews) {
       r.listener?.cancel();
     }
     reviews.clear();
     activeQuestion = null;
-    final query = FinanceQuery.parse(input, previous: _previousQuestion);
-    if (query != null) {
-      preview = [];
-      if (review) _showQuestion(query);
-      refreshView();
-      return query;
+    _clearAnswer();
+    preview = [];
+    if (notify) refreshView();
+  }
+
+  FinanceQuestion? parse(String input, {bool review = false}) {
+    if (expired || disposed) return null;
+    inputChanged(notify: false);
+    final result = session.route(input);
+    if (result is Question) {
+      if (review) {
+        _showQuestion(result.query);
+      } else {
+        refreshView();
+      }
+      return result.query;
     }
-    preview = memory.parse(engine ??= SmartEntryEngine(), input, currency);
+    preview = (result as Entry).drafts;
     if (review) {
-      _previousQuestion = null;
       reviews.addAll(preview.map(Review.new));
-      memory.remember(preview);
+      session.rememberEntry(preview);
     }
     refreshView();
     return null;
@@ -705,11 +733,10 @@ class SmartEntryController extends GetxController {
   void onClose() {
     disposed = true;
     cancelRequest();
-    _cache.clear();
+    session.clear();
+    _clearAnswer();
     original = null;
-    memory.remember([]);
-    memory.aliases.clear();
-    _previousQuestion = activeQuestion = null;
+    activeQuestion = null;
     for (final s in subscriptions) {
       s.cancel();
     }

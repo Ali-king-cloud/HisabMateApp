@@ -42,19 +42,95 @@ class FinanceAnswer {
 /// Strict, offline read-only intents. A question never becomes a write draft.
 /// Unknown questions are not passed to the transaction classifier.
 class FinanceQuery {
+  static final _punctuation = RegExp(r'[?؟.!]+$');
+  static final _space = RegExp(r'\s+');
+  static final _currencySuffix = RegExp(
+    r' (?:in |mein )?(rs|rupees|pkr|usd|dollars|eur|euros|gbp|روپے)$',
+  );
+  static final _ambiguous = RegExp(
+    r'^(?:balance|my balance|debts|udhar|due soon|due next \d+ days|کتنا قرض)$',
+  );
+  static final _invalidName = RegExp(
+    r'\b(and|or|yesterday|tomorrow|today|last|next|in|for|on|this)\b',
+  );
+  static final _followUp = RegExp('^what about $_name\$', unicode: true);
+  static final _questionWords = RegExp(
+    r'(?:^| )(?:kitne|kitna|kitni|kya|کتنے|کتنا|کتنی|کیا|how much|who owes|how many|when is|what about)(?: |$)|^(?:please )?(?:show|list|tell me|check|find|give me a summary|calculate|search|display|summarize|will|would|was|were|have i)\b',
+  );
+  static final _urduQuestion = RegExp(r'^(?:کیا|کتنے|کتنا|کون|کس|کیسے)(?: |$)');
+  static final _questionStart = RegExp(
+    r'^(?:who|what|how|when|where|why|which|can|could|should|do|does|did|is|are|kitna|kitne|kitni|kya|kaun|kis)\b',
+  );
+  static final _currencyCode = RegExp(r'^[A-Z]{3}$');
   static String _clean(String text) => text
       .trim()
       .toLowerCase()
-      .replaceAll(RegExp(r'[?؟.!]+$'), '')
-      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceAll(_punctuation, '')
+      .replaceAll(_space, ' ')
       .trim();
 
   static const _name = r"([a-zà-ÿء-ی][a-zà-ÿء-ی .'-]{0,59})";
+  static const _patterns = <FinanceQuestionKind, List<String>>{
+    FinanceQuestionKind.owedToMe: [
+      r'who owes me(?: money)?',
+      r'(?:show |list )?(?:my )?receivables',
+      r'what am i owed',
+      '$_name owes me how much',
+      '$_name نے (?:مجھے )?کتنے پیسے دینے ہیں',
+      r'how much (?:am i owed|do people owe me)',
+      r'(?:mujhe|mere) kitne (?:paise|pese) (?:milne|lene) hain',
+      r'kis ne mujhe paise dene hain',
+      r'مجھے کس نے پیسے دینے ہیں',
+      r'مجھے کتنے پیسے لینے ہیں',
+      'how much does $_name owe me',
+      '$_name ne (?:mujhe )?kitne (?:paise|pese) dene hain',
+    ],
+    FinanceQuestionKind.iOwe: [
+      r'who do i owe(?: money)?',
+      r'(?:show |list )?(?:my )?payables',
+      'مجھے $_name کو کتنے پیسے دینے ہیں',
+      r'how much do i owe',
+      r'mujhe kitne (?:paise|pese) dene hain',
+      r'mera kitna udhar hai',
+      r'مجھے کتنے پیسے دینے ہیں',
+      'how much do i owe $_name',
+      'mujhe $_name ko kitne (?:paise|pese) dene hain',
+    ],
+    FinanceQuestionKind.overdue: [
+      r'(?:show )?(?:my )?overdue (?:debts|loans)',
+      r'what is overdue',
+      r'کون سے قرض واجب الادا ہیں',
+    ],
+    FinanceQuestionKind.dueSoon: [
+      r'(?:show )?(?:my )?(?:debts )?due (?:in the )?next 7 days',
+      r'aglay 7 din',
+      r'اگلے 7 دن',
+      r'what is due (?:in the )?next 7 days',
+    ],
+    FinanceQuestionKind.items: [
+      r'(?:show |list )?(?:my )?(?:borrowed and lent |borrowed |lent )?items',
+      r'what items are outstanding',
+    ],
+    FinanceQuestionKind.groups: [
+      r'(?:show |list )?(?:my )?groups',
+      r'mere groups',
+      r'میرے گروپ',
+      r'group (?:overview|expenses)',
+    ],
+    FinanceQuestionKind.sync: [
+      r'(?:show )?(?:my )?pending (?:sync|writes|transactions)',
+      r'what is pending sync',
+    ],
+  };
+
+  static final _rules = _patterns.map(
+    (kind, patterns) => MapEntry(kind, [
+      for (final pattern in patterns) RegExp('^$pattern\$', unicode: true),
+    ]),
+  );
   static FinanceQuestion? parse(String raw, {FinanceQuestion? previous}) {
     final s = _clean(raw).replaceAll('paisay', 'paise').replaceAll('۷', '7');
-    final filter = RegExp(
-      r' (?:in |mein )?(rs|rupees|pkr|usd|dollars|eur|euros|gbp|روپے)$',
-    ).firstMatch(s);
+    final filter = _currencySuffix.firstMatch(s);
     if (filter != null) {
       final head = s.substring(0, filter.start);
       final q = parse(head, previous: previous);
@@ -89,10 +165,7 @@ class FinanceQuery {
           ? const FinanceQuestion(FinanceQuestionKind.clarify)
           : previous;
     }
-    if (RegExp(
-          r'^(?:balance|my balance|debts|udhar|due soon|due next \d+ days|کتنا قرض)$',
-        ).hasMatch(s) &&
-        s != 'due next 7 days') {
+    if (_ambiguous.hasMatch(s) && s != 'due next 7 days') {
       return const FinanceQuestion(FinanceQuestionKind.clarify);
     }
     final hasQuestion = raw.contains('?') || raw.contains('؟');
@@ -100,61 +173,9 @@ class FinanceQuery {
         s == 'mujhe kitne pese dene hain') {
       return const FinanceQuestion(FinanceQuestionKind.iOwe);
     }
-    const rules = <FinanceQuestionKind, List<String>>{
-      FinanceQuestionKind.owedToMe: [
-        r'who owes me(?: money)?',
-        r'(?:show |list )?(?:my )?receivables',
-        r'what am i owed',
-        '$_name owes me how much',
-        '$_name نے (?:مجھے )?کتنے پیسے دینے ہیں',
-        r'how much (?:am i owed|do people owe me)',
-        r'(?:mujhe|mere) kitne (?:paise|pese) (?:milne|lene) hain',
-        r'kis ne mujhe paise dene hain',
-        r'مجھے کس نے پیسے دینے ہیں',
-        r'مجھے کتنے پیسے لینے ہیں',
-        'how much does $_name owe me',
-        '$_name ne (?:mujhe )?kitne (?:paise|pese) dene hain',
-      ],
-      FinanceQuestionKind.iOwe: [
-        r'who do i owe(?: money)?',
-        r'(?:show |list )?(?:my )?payables',
-        'مجھے $_name کو کتنے پیسے دینے ہیں',
-        r'how much do i owe',
-        r'mujhe kitne (?:paise|pese) dene hain',
-        r'mera kitna udhar hai',
-        r'مجھے کتنے پیسے دینے ہیں',
-        'how much do i owe $_name',
-        'mujhe $_name ko kitne (?:paise|pese) dene hain',
-      ],
-      FinanceQuestionKind.overdue: [
-        r'(?:show )?(?:my )?overdue (?:debts|loans)',
-        r'what is overdue',
-        r'کون سے قرض واجب الادا ہیں',
-      ],
-      FinanceQuestionKind.dueSoon: [
-        r'(?:show )?(?:my )?(?:debts )?due (?:in the )?next 7 days',
-        r'aglay 7 din',
-        r'اگلے 7 دن',
-        r'what is due (?:in the )?next 7 days',
-      ],
-      FinanceQuestionKind.items: [
-        r'(?:show |list )?(?:my )?(?:borrowed and lent |borrowed |lent )?items',
-        r'what items are outstanding',
-      ],
-      FinanceQuestionKind.groups: [
-        r'(?:show |list )?(?:my )?groups',
-        r'mere groups',
-        r'میرے گروپ',
-        r'group (?:overview|expenses)',
-      ],
-      FinanceQuestionKind.sync: [
-        r'(?:show )?(?:my )?pending (?:sync|writes|transactions)',
-        r'what is pending sync',
-      ],
-    };
-    for (final entry in rules.entries) {
+    for (final entry in _rules.entries) {
       for (final pattern in entry.value) {
-        final match = RegExp('^$pattern\$', unicode: true).firstMatch(s);
+        final match = pattern.firstMatch(s);
         if (match != null) {
           if (entry.key == FinanceQuestionKind.items) {
             return FinanceQuestion(
@@ -169,17 +190,14 @@ class FinanceQuery {
             );
           }
           final person = match.groupCount == 0 ? null : match[1];
-          if (person != null &&
-              RegExp(
-                r'\b(and|or|yesterday|tomorrow|today|last|next|in|for|on|this)\b',
-              ).hasMatch(person)) {
+          if (person != null && _invalidName.hasMatch(person)) {
             return const FinanceQuestion(FinanceQuestionKind.clarify);
           }
           return FinanceQuestion(entry.key, person: person);
         }
       }
     }
-    final follow = RegExp('^what about $_name\$', unicode: true).firstMatch(s);
+    final follow = _followUp.firstMatch(s);
     if (follow != null &&
         (previous?.kind == FinanceQuestionKind.owedToMe ||
             previous?.kind == FinanceQuestionKind.iOwe)) {
@@ -190,13 +208,9 @@ class FinanceQuery {
       );
     }
     if (hasQuestion ||
-        RegExp(
-          r'(?:^| )(?:kitne|kitna|kitni|kya|کتنے|کتنا|کتنی|کیا|how much|who owes|how many|when is|what about)(?: |$)|^(?:please )?(?:show|list|tell me|check|find|give me a summary|calculate|search|display|summarize|will|would|was|were|have i)\b',
-        ).hasMatch(s) ||
-        RegExp(r'^(?:کیا|کتنے|کتنا|کون|کس|کیسے)(?: |$)').hasMatch(s) ||
-        RegExp(
-          r'^(?:who|what|how|when|where|why|which|can|could|should|do|does|did|is|are|kitna|kitne|kitni|kya|kaun|kis)\b',
-        ).hasMatch(s)) {
+        _questionWords.hasMatch(s) ||
+        _urduQuestion.hasMatch(s) ||
+        _questionStart.hasMatch(s)) {
       return const FinanceQuestion(FinanceQuestionKind.unsupported);
     }
     return null;
@@ -339,6 +353,7 @@ class FinanceQuery {
     try {
       final totals = <String, int>{};
       final lines = <String>[];
+      var count = 0;
       for (final d in selected) {
         final amount = moneyMinor(
           d.remainingAmount ?? d.totalAmount - d.paidAmount,
@@ -346,7 +361,7 @@ class FinanceQuery {
         if (amount < 0) throw ArgumentError('Negative balance');
         if (amount == 0) continue;
         final currency = d.currency.trim().toUpperCase();
-        if (!RegExp(r'^[A-Z]{3}$').hasMatch(currency)) {
+        if (!_currencyCode.hasMatch(currency)) {
           throw ArgumentError('Invalid currency');
         }
         if (d.direction != 'lent' && d.direction != 'borrowed') {
@@ -355,6 +370,7 @@ class FinanceQuery {
         final direction = d.direction == 'lent' ? 'Receivable' : 'Payable';
         final key = '$direction • $currency';
         totals[key] = (totals[key] ?? 0) + amount;
+        if (++count > 30) continue;
         final due = d.dueDate?.toLocal();
         final date = due == null
             ? ''
@@ -376,9 +392,8 @@ class FinanceQuery {
         if (lines.isEmpty)
           'No matching outstanding debts in the loaded records.',
         for (final key in keys) '$key ${_amount(totals[key]!)}',
-        ...lines.take(30),
-        if (lines.length > 30)
-          'Showing first 30 of ${lines.length} matching debts.',
+        ...lines,
+        if (count > 30) 'Showing first 30 of $count matching debts.',
         if (pendingCount == null || pendingCount > 0)
           'Pending operations may not yet be reflected in these balances.',
       ]);
