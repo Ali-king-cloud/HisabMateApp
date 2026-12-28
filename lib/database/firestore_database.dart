@@ -456,8 +456,9 @@ class FirestoreDatabase {
     WriteIdentity? identity,
   }) async {
     if (!['lent', 'borrowed'].contains(debt.direction) ||
-        !RegExp(r'^[A-Z]{3}$').hasMatch(debt.currency))
+        !RegExp(r'^[A-Z]{3}$').hasMatch(debt.currency)) {
       throw ArgumentError('Check loan direction and currency.');
+    }
     final totalMinor = moneyMinor(debt.totalAmount);
     final paidMinor = moneyMinor(debt.paidAmount);
     final totalAmount = totalMinor / 100;
@@ -869,11 +870,14 @@ class FirestoreDatabase {
     required String currency,
     required String category,
     required DateTime spentAt,
+    String? merchant,
+    List<String>? receiptItems,
     WriteIdentity? identity,
   }) async {
     if (minor <= 0 ||
         minor > maxMoneyMinor ||
         category.trim().isEmpty ||
+        !RegExp(r'^[A-Z]{3}$').hasMatch(currency) ||
         spentAt.isAfter(DateTime.now())) {
       throw ArgumentError('Invalid expense');
     }
@@ -895,6 +899,8 @@ class FirestoreDatabase {
         'currency': currency,
         'status': 'Paid',
         'spentAt': spentAt,
+        if (merchant != null) 'merchant': merchant,
+        if (receiptItems != null) 'receiptItems': receiptItems,
       },
     );
     _syncInBackground(uid);

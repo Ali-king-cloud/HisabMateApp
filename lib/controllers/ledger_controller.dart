@@ -1,3 +1,8 @@
+import '../services/receipt.dart';
+import '../services/receipt_capture.dart';
+
+import 'package:flutter/services.dart';
+
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -60,6 +65,76 @@ class LedgerController extends GetxController {
     rows = ledger.filter(query, currency);
     totals = Ledger.totals(rows);
     update();
+  }
+
+  bool get canScan => ReceiptCapture.supported;
+  bool scanning = false;
+  WriteIdentity? _receipt;
+  Future<Receipt?> scan(bool camera) async {
+    if (scanning || expired || saving) return null;
+    scanning = true;
+    error = null;
+    update();
+    try {
+      final draft = await ReceiptCapture().scan(camera);
+      if (expired || isClosed) return null;
+      repo.check();
+      _receipt = null;
+      return draft;
+    } on FormatException catch (e) {
+      error = e.message;
+    } on PlatformException catch (e) {
+      error = e.code.contains('denied')
+          ? 'Photo access denied. Check permissions or choose another source.'
+          : 'Could not read the image. Try another photo.';
+    } catch (_) {
+      error = 'Scan unavailable. Retry or type the expense in Smart Entry.';
+    } finally {
+      scanning = false;
+      if (!isClosed) update();
+    }
+    return null;
+  }
+
+  Future<bool> confirmReceipt(
+    Map<String, String> fields, {
+    bool separate = false,
+  }) async {
+    if (expired || isClosed || saving || Receipt.validate(fields) != null) {
+      return false;
+    }
+    final key = Receipt.fingerprint(fields);
+    if (_receipt?.fingerprint != key) _receipt = WriteIdentity(key);
+    saving = true;
+    update();
+    try {
+      repo.check();
+      _receipt!.allowDuplicate = separate;
+      await repo.db.queuePersonalExpense(
+        minor: parseMinor(fields['Amount']!)!,
+        currency: fields['Currency']!.toUpperCase(),
+        category: fields['Category']!,
+        spentAt: strictDay(fields['Date']!)!,
+        identity: _receipt,
+        merchant: fields['Merchant'],
+        receiptItems: fields['Items']!
+            .split('\n')
+            .where((v) => v.trim().isNotEmpty)
+            .toList(),
+      );
+      date = strictDay(fields['Date']!)!;
+      filter(search: '', code: '', remember: true);
+      reload();
+      return true;
+    } on PossibleDuplicate {
+      rethrow;
+    } catch (_) {
+      error = 'Could not queue the receipt. Check storage and retry.';
+      return false;
+    } finally {
+      saving = false;
+      if (!isClosed) update();
+    }
   }
 
   bool _first = true;

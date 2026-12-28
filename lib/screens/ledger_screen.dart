@@ -1,3 +1,5 @@
+import '../services/receipt.dart';
+import '../database/local_database.dart' show PossibleDuplicate;
 import 'plan_screen.dart';
 
 import 'package:get/get.dart';
@@ -37,6 +39,7 @@ Future<Map<String, String>?> reviewFields(
   Map<String, String> fields,
   String? Function(Map<String, String>) validate, {
   String action = 'Save changes',
+  Map<String, String> hints = const {},
 }) async {
   final values = {...fields};
   String? problem;
@@ -54,7 +57,11 @@ Future<Map<String, String>?> reviewFields(
                   padding: const EdgeInsets.only(bottom: 10),
                   child: TextFormField(
                     initialValue: field.value,
-                    decoration: InputDecoration(labelText: field.key),
+                    maxLines: field.key == 'Items' ? 5 : 1,
+                    decoration: InputDecoration(
+                      labelText: field.key,
+                      helperText: hints[field.key],
+                    ),
                     onChanged: (v) => values[field.key] = v.trim(),
                   ),
                 ),
@@ -90,6 +97,43 @@ Future<Map<String, String>?> reviewFields(
 
 class LedgerScreen extends StatelessWidget {
   const LedgerScreen({super.key});
+  Future<void> _scan(
+    BuildContext context,
+    LedgerController c,
+    bool camera,
+  ) async {
+    final draft = await c.scan(camera);
+    if (!context.mounted || draft == null) return;
+    final fields = await reviewFields(
+      context,
+      'Check receipt',
+      draft.fields,
+      Receipt.validate,
+      action: 'Confirm & save',
+      hints: draft.confidence,
+    );
+    if (!context.mounted || fields == null) return;
+    bool saved;
+    try {
+      saved = await c.confirmReceipt(fields);
+    } on PossibleDuplicate {
+      if (!context.mounted ||
+          !await confirmAction(
+            context,
+            'Similar receipt found. Save a separate expense?',
+            'Save another',
+          )) {
+        return;
+      }
+      saved = await c.confirmReceipt(fields, separate: true);
+    }
+    if (saved && context.mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Receipt queued for sync.')));
+    }
+  }
+
   Future<void> _edit(
     BuildContext context,
     LedgerController c,
@@ -149,6 +193,27 @@ class LedgerScreen extends StatelessWidget {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        if (c.canScan)
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              for (final camera in [true, false])
+                                TextButton.icon(
+                                  onPressed: c.scanning || c.saving
+                                      ? null
+                                      : () => _scan(context, c, camera),
+                                  icon: Icon(
+                                    camera
+                                        ? Icons.camera_alt_outlined
+                                        : Icons.photo_outlined,
+                                  ),
+                                  label: Text(
+                                    camera ? 'Scan receipt' : 'Choose photo',
+                                  ),
+                                ),
+                              if (c.scanning) const LinearProgressIndicator(),
+                            ],
+                          ),
                         Wrap(
                           spacing: 8,
                           children: [
@@ -261,7 +326,7 @@ class LedgerScreen extends StatelessWidget {
                       ],
                     );
                   }
-                  if (index > c.rows.length)
+                  if (index > c.rows.length) {
                     return c.busy || c.saving
                         ? const LinearProgressIndicator()
                         : c.ledger.more
@@ -270,6 +335,7 @@ class LedgerScreen extends StatelessWidget {
                             child: const Text('Load more'),
                           )
                         : const SizedBox(height: 24);
+                  }
                   final row = c.rows[index - 1];
                   return Card(
                     child: ListTile(
