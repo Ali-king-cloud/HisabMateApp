@@ -1,3 +1,5 @@
+import 'plan_screen.dart';
+
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -121,6 +123,14 @@ class LedgerScreen extends StatelessWidget {
       appBar: AppBar(
         title: const Text('My expenses'),
         actions: [
+          IconButton(
+            tooltip: 'Budgets & bills',
+            icon: const Icon(Icons.event_note_outlined),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const PlanScreen()),
+            ).then((_) => c.reload()),
+          ),
           IconButton(
             onPressed: c.expired ? null : c.reload,
             icon: const Icon(Icons.refresh),
