@@ -124,6 +124,51 @@ void main() {
     expect(seen, isEmpty);
   });
 
+  test('retry after restart, owner guard and dependent discard', () async {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+    final dir = await Directory.systemTemp.createTemp('queue-owner-');
+    await databaseFactory.setDatabasesPath(dir.path);
+    final db = DatabaseHelper.instance;
+    addTearDown(() async {
+      await db.close();
+      await dir.delete(recursive: true);
+    });
+    for (final kind in ['debt', 'repayment']) {
+      await db.enqueueWrite(
+        id: kind,
+        uid: 'a',
+        entity: kind,
+        documentId: kind,
+        payload: {'debtId': 'debt'},
+      );
+    }
+    await db.recordPendingWriteFailure(
+      'debt',
+      'retry: offline',
+      nextAttemptAt: DateTime(2099),
+    );
+    await db.close();
+    final debt = (await db.getPendingWrites(uid: 'a')).first;
+    await expectLater(db.discard(debt, uid: 'b'), throwsStateError);
+    await expectLater(db.discard(debt, uid: 'a'), throwsStateError);
+    await db.retryPendingWrite('debt', uid: 'b');
+    expect(
+      (await db.getPendingWrites(uid: 'a')).first.nextAttemptAt,
+      isNotNull,
+    );
+    await db.retryPendingWrite('debt', uid: 'a');
+    final seen = <String>[];
+    await OutboxWorker().drain(
+      uid: 'a',
+      helper: db,
+      isOwner: () => true,
+      apply: (w) async {
+        seen.add(w.id);
+      },
+    );
+    expect(seen, ['debt', 'repayment']);
+  });
   test('v3 to v4 migration preserves legacy pending writes', () async {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;

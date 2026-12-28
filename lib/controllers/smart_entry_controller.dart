@@ -474,6 +474,17 @@ class SmartEntryController extends GetxController {
     loadAliases();
   }
 
+  Future<void> managePending(PendingWrite write, String action) async {
+    if (disposed || expired || write.uid != uid) return;
+    try {
+      await db.managePending(write, discard: action == 'discard');
+      warning = null;
+    } catch (e) {
+      warning = e is StateError ? e.message : 'Could not update queue. Retry.';
+    }
+    refreshView();
+  }
+
   Future<void> loadPending() async {
     try {
       final version = ++_pendingVersion;

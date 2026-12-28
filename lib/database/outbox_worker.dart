@@ -7,19 +7,40 @@ import 'local_database.dart';
 /// Single-flight per account, shared by all callers of the database service.
 class OutboxWorker {
   final _running = <String, Future<void>>{};
+  final _again = <String>{};
+  Future<void> manage(String uid, Future<void> Function() change) async {
+    if (_running.containsKey(uid))
+      throw StateError('Sync is running. Try again when it finishes.');
+    final done = Completer<void>();
+    _running[uid] = done.future;
+    try {
+      await change();
+    } finally {
+      _running.remove(uid);
+      _again.remove(uid);
+      done.complete();
+    }
+  }
+
   Future<void> run(String uid, Future<void> Function() drain) {
     final current = _running[uid];
-    if (current != null) return current;
+    if (current != null) {
+      _again.add(uid);
+      return current;
+    }
     final completion = Completer<void>();
     _running[uid] = completion.future;
     unawaited(() async {
       try {
-        await drain();
+        do {
+          await drain();
+        } while (_again.remove(uid));
         completion.complete();
       } catch (error, stack) {
         completion.completeError(error, stack);
       } finally {
         _running.remove(uid);
+        _again.remove(uid);
       }
     }());
     return completion.future;
@@ -51,7 +72,7 @@ class OutboxWorker {
       }
       try {
         await apply(write);
-        await helper.removePendingWrite(write.id);
+        await helper.removePendingWrite(write.id, uid: uid);
         if (write.entity == 'debt') dependentDebts.remove(write.documentId);
       } catch (error) {
         if (!isOwner()) return;

@@ -1199,6 +1199,23 @@ class FirestoreDatabase {
 
   static final _outbox = OutboxWorker();
 
+  Future<void> managePending(
+    PendingWrite write, {
+    required bool discard,
+  }) async {
+    final owner = requiredUid;
+    if (write.uid != owner) throw StateError('Account changed.');
+    await _outbox.manage(owner, () async {
+      final helper = DatabaseHelper.instance;
+      if (discard) {
+        await helper.discard(write, uid: owner);
+      } else {
+        await helper.retryPendingWrite(write.id, uid: owner);
+      }
+    });
+    if (!discard) _syncInBackground(owner);
+  }
+
   Future<void> syncPendingWrites() {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return Future<void>.value();

@@ -439,21 +439,33 @@ class DatabaseHelper {
       'pending_writes',
       where: uid == null ? null : 'uid = ?',
       whereArgs: uid == null ? null : <Object?>[uid],
-      orderBy: 'created_at ASC',
+      orderBy: 'created_at ASC, rowid ASC',
     );
     return rows.map((row) {
+      Map<String, dynamic> payload;
+      String? issue;
+      try {
+        payload = Map<String, dynamic>.from(
+          jsonDecode(row['payload'] as String) as Map,
+        );
+      } catch (_) {
+        payload = {};
+        issue = 'review: unreadable operation';
+      }
       return PendingWrite(
         id: row['id']! as String,
         uid: row['uid']! as String,
         entity: row['entity']! as String,
         documentId: row['document_id']! as String,
-        payload: Map<String, dynamic>.from(
-          jsonDecode(row['payload']! as String) as Map,
-        ),
-        failure: (row['last_error'] as String?)?.startsWith('review: ') == true
-            ? row['last_error'] as String
-            : null,
-        createdAt: DateTime.parse(row['created_at']! as String),
+        payload: payload,
+        failure:
+            issue ??
+            ((row['last_error'] as String?)?.startsWith('review: ') == true
+                ? row['last_error'] as String
+                : null),
+        createdAt:
+            DateTime.tryParse(row['created_at']! as String) ??
+            DateTime.utc(1970),
         attempts: row['attempts'] as int,
         nextAttemptAt: DateTime.tryParse(
           row['next_attempt_at'] as String? ?? '',
@@ -474,12 +486,41 @@ class DatabaseHelper {
     return rows.isNotEmpty;
   }
 
-  Future<void> removePendingWrite(String id) async {
+  Future<void> discard(PendingWrite write, {required String uid}) async {
+    if (write.uid != uid) throw StateError('Account changed.');
+    final db = await database;
+    await db.transaction((tx) async {
+      if (write.entity == 'debt') {
+        final children = await tx.query(
+          'pending_writes',
+          columns: ['payload'],
+          where: 'uid = ? AND entity = ?',
+          whereArgs: [uid, 'repayment'],
+        );
+        if (children.any(
+          (r) =>
+              jsonDecode(r['payload'] as String)['debtId'] == write.documentId,
+        )) {
+          throw StateError(
+            'Review the queued payment before discarding this loan.',
+          );
+        }
+      }
+      await tx.delete(
+        'pending_writes',
+        where: 'uid = ? AND id = ? AND document_id = ?',
+        whereArgs: [uid, write.id, write.documentId],
+      );
+    });
+    _pendingChanges.add(null);
+  }
+
+  Future<void> removePendingWrite(String id, {String? uid}) async {
     final db = await database;
     await db.delete(
       'pending_writes',
-      where: 'id = ?',
-      whereArgs: <Object?>[id],
+      where: uid == null ? 'id = ?' : 'id = ? AND uid = ?',
+      whereArgs: <Object?>[id, ?uid],
     );
     _pendingChanges.add(null);
   }
@@ -489,8 +530,8 @@ class DatabaseHelper {
     await db.update(
       'pending_writes',
       {'last_error': null, 'next_attempt_at': null, 'attempts': 0},
-      where: 'id = ? AND uid = ? AND last_error LIKE ?',
-      whereArgs: [id, uid, 'review: %'],
+      where: 'id = ? AND uid = ?',
+      whereArgs: [id, uid],
     );
     _pendingChanges.add(null);
   }

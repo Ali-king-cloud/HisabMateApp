@@ -9,11 +9,11 @@ import 'package:flutter/foundation.dart'
 import '../services/smart_entry/voice_capture.dart';
 
 import 'package:get/get.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+
 import 'package:material_ui/material_ui.dart' hide Intent;
 
 import '../controllers/smart_entry_controller.dart';
-import '../database/local_database.dart';
+
 import '../models/smart_transaction_draft.dart';
 import '../services/smart_entry/lexicon.dart';
 import '../services/smart_entry/speech_orchestrator.dart';
@@ -392,60 +392,37 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
                               ? 'Waiting for sync'
                               : 'Retry scheduled'),
                     ),
-                    trailing: w.failure == null
-                        ? null
-                        : TextButton(
-                            onPressed: () async {
-                              if (w.uid != c.uid ||
-                                  FirebaseAuth.instance.currentUser?.uid !=
-                                      c.uid) {
-                                return;
-                              }
-                              final action = await showDialog<String>(
-                                context: context,
-                                builder: (dialogContext) => AlertDialog(
-                                  title: const Text('Review queued operation'),
-                                  content: const Text(
-                                    'Retry uses the original operation ID. Before discarding, verify whether the transaction was already recorded. Discard removes only the local queue entry.',
-                                  ),
-                                  actions: [
-                                    TextButton(
-                                      onPressed: () =>
-                                          Navigator.pop(dialogContext),
-                                      child: const Text('Cancel'),
-                                    ),
-                                    TextButton(
-                                      onPressed: () =>
-                                          Navigator.pop(dialogContext, 'retry'),
-                                      child: const Text('Retry'),
-                                    ),
-                                    TextButton(
-                                      onPressed: () => Navigator.pop(
-                                        dialogContext,
-                                        'discard',
-                                      ),
-                                      child: const Text('Discard'),
-                                    ),
-                                  ],
-                                ),
-                              );
-                              if (FirebaseAuth.instance.currentUser?.uid !=
-                                  c.uid) {
-                                return;
-                              }
-                              if (action == 'retry') {
-                                await DatabaseHelper.instance.retryPendingWrite(
-                                  w.id,
-                                  uid: c.uid,
-                                );
-                                await c.db.syncPendingWrites();
-                              } else if (action == 'discard') {
-                                await DatabaseHelper.instance
-                                    .removePendingWrite(w.id);
-                              }
-                            },
-                            child: const Text('Review'),
+                    trailing: TextButton(
+                      onPressed: () async {
+                        final action = await showDialog<String>(
+                          context: context,
+                          builder: (dialogContext) => AlertDialog(
+                            title: const Text('Review queued operation'),
+                            content: const Text(
+                              'Retry uses the original operation ID. Before discarding, verify whether the transaction was already recorded. Discard removes only the local queue entry.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(dialogContext),
+                                child: const Text('Cancel'),
+                              ),
+                              TextButton(
+                                onPressed: () =>
+                                    Navigator.pop(dialogContext, 'retry'),
+                                child: const Text('Retry'),
+                              ),
+                              TextButton(
+                                onPressed: () =>
+                                    Navigator.pop(dialogContext, 'discard'),
+                                child: const Text('Discard'),
+                              ),
+                            ],
                           ),
+                        );
+                        if (action != null) await c.managePending(w, action);
+                      },
+                      child: const Text('Manage'),
+                    ),
                   ),
                 if (!ready) ...[
                   gap,
