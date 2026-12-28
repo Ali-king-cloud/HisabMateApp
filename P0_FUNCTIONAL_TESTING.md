@@ -37,11 +37,18 @@ Run the tests against the checkout with Flutter installed. No deploy commands ar
 - `test/p0_outbox_test.dart`: persistent receipts after close/reopen and acknowledgment, intentional duplicates, account isolation, failure/backoff persistence, shared single flight, poisoned-write isolation, dependent repayment waiting, v3-to-v4 preservation.
 - `test/smart_entry_flow_test.dart`: delayed cloud preflight cannot override newer offline state; older confirmation/fallback tests retained.
 
-## Known limitations and release gates
-- Offline verification: patch applied cleanly to the hash-checked baseline files; SQLite DDL smoke test via Python sqlite3 preserved a legacy row and enforced per-user operation receipt uniqueness. This is not a Flutter runtime test.
-- Flutter/Dart are unavailable in the preparation environment. Dart regression tests, analyzer, formatter, build and physical-device checks are not run. The patch is a review/test candidate, not a certified build.
-- No security hardening was included at the owner's request. Direct client ledger writes remain as before; cross-device settlement concurrency and server-side authorization must be revisited before public release.
-- Duplicate receipts are local to an installation and new Smart Entry flows; users may intentionally repeat transactions. No cross-device semantic duplicate guarantee or retroactive matching of historical records. Receipts persist, and the semantic warning window is 24 hours; no retention cleanup is implemented in this testing version.
-- Some non-Smart-Entry manual operations (e.g., settlement recording and direct manual repayments) still use existing online write paths. Pending repayments are not optimistically subtracted from outstanding balances before remote commit.
-- Firestore lists remain unpaginated; computing grouped balances from debt records is a correctness-first interim solution. Local-only initial lists may be incomplete until Firestore emits its cached/server snapshot. Full currency-scale support (e.g., JPY/KWD), historical cleanup and optimized projections are later work.
-- No production credentials, user-data migration, or deployment were performed. The feature branch is for review, not main.
+## Scope of this verification
+
+The patch was integrated on local main at `a56a919` with the existing voice
+changes preserved. See [verification results](FINANCE_VALIDATION.md) for the
+final checks and limitations. In the assistant, choose **Manage** to retry
+a queued write or discard it after checking its remote status. Discarding
+a queued loan requires resolving its pending repayment first. A discarded
+operation retains its local receipt. Use a new operation for a genuine repeat.
+
+Manual debt creation and repayment also use the outbox. Period totals and
+budgets come from personal expense activities. Plan changes, individual bill
+confirmation, expense edits and deletion require a Firestore transaction.
+These operations can fail offline. Check current records before retrying.
+Group settlements still follow the existing direct write path. Existing debt
+and group streams load all records. Test device memory with large accounts.

@@ -2,6 +2,40 @@
 
 Open **Home → AI Assistant**, speak or type an entry, then tap **Review**. Inspect the date, amount, direction and participants. Use **Edit details** to correct any field. Each **Confirm & Save** queues one entry. Closing the sheet discards unconfirmed drafts. The feature runs in the authenticated app.
 
+## Request lifecycle
+
+A text edit or partial speech result invalidates the current answer and any
+in-flight interpretation. Review routes the completed input once through
+`AssistantSession`. Read-only questions use `FinanceQuery`. Only ambiguous,
+unblocked transaction drafts can reach the optional online interpreter.
+The session keeps at most eight validated responses. It checks each one
+against current local evidence on reuse. A new turn can refer to the previous
+question or single draft. Closing the sheet or switching accounts clears both.
+
+| Visible state | Live data in addition to the account and local queue |
+| --- | --- |
+| Typing, sync status, unsupported question, personal expense | None |
+| Balances or due dates | Debts |
+| Outstanding items | Borrowed items |
+| Group overview or shared expense | Groups, then members of a selected group |
+| Loan, payment, item or unclear draft with person suggestions | Debts and accepted friends |
+
+`SmartEntryController` owns subscriptions and request cancellation.
+`AssistantRepository` captures the owner per sheet and checks that owner
+before queueing a confirmed review. Manual and assistant split entry both
+use `ExpenseBuilder`. `Review` owns validation and the duplicate fingerprint.
+Record streams publish replacement lists. The last answer is reused while
+the question, record snapshots, relevant alias, queue count and local day
+match. A refresh or rebuild checks the date again.
+
+`DatabaseHelper.watchPending` shares one queue read per active account.
+Concurrent changes trigger a follow-up read and suppress stale results.
+The last cancellation releases the shared snapshot. Each Firestore stream
+decodes its remote rows only on remote snapshots. Local overlays use stable
+operation IDs and failure state. Queue management still receives retry
+metadata. A payment stays marked until the corresponding operation leaves
+the queue.
+
 ## Design
 
 * `lib/services/smart_entry/` contains a pure Dart lexicon, calendar resolver, segmenter, person and intent rules and optional hint interface. Speech is a separate plugin adapter. Parsing needs no credentials, Flutter binding, network or Firestore instance.
@@ -117,10 +151,19 @@ No live recordings or provider calls were used to obtain those numbers. Word err
 
 Only with consent to upload those clips and pay for the requests, run `node functions/benchmark.js --send-consented-audio PATH_TO_MANIFEST` in an environment with both server secrets. It measures both providers for each clip, independent of the app's conditional routing. It prints metrics without printing transcripts. The estimates use [Groq's Whisper Turbo rate and 10-second minimum](https://console.groq.com/docs/speech-to-text) and [Gemini 3.1 Flash-Lite text rates](https://ai.google.dev/gemini-api/docs/pricing). Update rates before comparing to invoices. Hosting, storage and network costs are excluded.
 
-## Verification
+## Earlier verification before the intelligent assistant branch
 
 Ran `dart format .` and preserved the pre-existing formatting of unrelated files. `flutter analyze` reported no issues. The full `flutter test` run passed 278 tests, including 205 parser cases and the new assistant, flow and SQLite coverage. All 18 Node tests passed, including a loopback HTTP test with stubbed authentication and provider responses. A local HTTP request without a Firebase token returned 401. The widget harness uses a 350-pixel viewport and an isolated persistence adapter. The SQLite test uses a temporary database. The Android ARM64 Flutter debug bundle compiled with the local assistant flag. APK packaging remains unverified. The offline Gradle build reported a missing Android 34 SDK for cloud_firestore and the Android 36 SDK download was incomplete. No real account, microphone or live Firestore server was exercised.
 
-## Limitations and next steps
+## Earlier limitations and next steps
 
 Rules cover common wording only. Unrecognized names, item types, compound numbers, code switching and speech errors can need edits. Existing contacts, debts and group members need cached or online snapshots. Splits are equal and repayment method is unspecified. Future work includes additional dialect fixtures, explicit exchange-rate handling, physical-device speech testing and multi-client Firestore emulator tests for races and reconnects. Measure entry time on representative devices before claiming a five-second target.
+
+## Intelligent assistant branch
+
+See [question examples and device checklist](AI_ASSISTANT_TESTING.md),
+[SQLite migration and rollback](P0_FUNCTIONAL_TESTING.md) and
+[verification results](FINANCE_VALIDATION.md). Supported financial questions
+are routed through local records before transaction interpretation.
+Personal expenses, budgets, recurring bills and mobile receipt review are
+available from **Home → My expenses**.

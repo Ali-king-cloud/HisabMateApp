@@ -29,9 +29,11 @@ The supported language patterns are intentionally limited. Never assume an
 unrecognized question has been answered. Questions are answered from loaded
 records (potentially cached) and never submitted to Gemini for transaction
 interpretation. Speech transcription itself may still use the existing cloud
-voice path. Pending repayments are not yet deducted until committed. An exact
-name match can include multiple debts for the same displayed name; identities
-with identical display names cannot currently be distinguished in questions.
+voice path. Pending repayments are marked and deducted only after commit.
+When the same name has different contact identifiers, choose the intended
+contact. Older unlinked records with identical names remain indistinguishable.
+Try “Who owes me in USD?”, “What about Ali?” and “same person”. Verify that
+changing accounts clears the answer, contact choice, aliases and draft.
 
 ## Verification before merge
 
@@ -55,22 +57,29 @@ load, reconnect and observe updates, switch accounts and verify the new data,
 then create a transaction and confirm only one write. Follow the separate
 P0_FUNCTIONAL_TESTING.md for the SQLite migration and sync tests.
 
-No Flutter/Dart/Android SDK build can be run in the preparation environment.
-The branch is a source-level candidate, and its Dart tests remain unexecuted.
+## Functional checks for the new modules
 
-## Next implementation priorities (not included yet)
+Use only disposable accounts with known balances. See [verification results](FINANCE_VALIDATION.md).
 
-1. Typed date-range and category queries backed by a paginated, complete
-   personal-expense ledger, not the dashboard's recent-activity sample.
-2. Clarification chips for unknown intent, ambiguous person identity,
-   currency, date and repayment target; context expires on account change.
-3. Budget goals, recurring transactions, upcoming bills and monthly cashflow.
-4. Exact group member net balances and suggested settlement explanations;
-   per-currency grouping and invariant checks.
-5. Receipt OCR with editable line items, currency/date validation, explicit
-   duplicate checks and a separate confirm action.
-6. Extend the intent interface to additional paraphrases based on a
-   multilingual evaluation corpus, with a structured cloud fallback for
-   read-only intent selection only; the app computes all financial values.
-7. Profile and optimize list queries and widget rebuilds on test devices,
-   add integration tests for large ledgers, offline conflict and restoration.
+- Open **Home → My expenses**. Choose a day, Monday-based week or month and
+  use the calendar to move between periods. Check a month with more than
+  60 expenses. Load every page. Totals should remain partial when offline.
+  Test search, currency chips and edit or delete after sync. Change a record
+  on a second device and verify that the first device rejects a stale edit.
+- Open **Budgets & bills** from the calendar-note icon. Enter a budget
+  for the exact category and currency. Check its threshold in Notifications.
+  Add a monthly bill dated January 31. Check February and March previews,
+  change one payment, skip the next, then change or cancel the series.
+  Reopen after payment and verify a single expense for the occurrence.
+- Record two loans for the same person. Choose one before repaying.
+  Queue a partial payment offline and restart. Verify the original balance
+  and pending marker until sync. A second payment must wait for sync.
+- Open a shared group and preview equal, exact and percentage shares.
+  Check each currency separately. Apply a known settlement, then verify
+  that the net credits and debits still sum to zero. Remove a participant
+  before queued sync and check for a reviewable failure.
+- On Android or iOS use **Scan receipt** or **Choose photo** in My expenses.
+  Deny permissions, cancel and retry. Try a blurry image and conflicting
+  totals. Review the merchant, items, category, date, code and amount.
+  Cancel once and verify that nothing was queued. Confirm, then scan the
+  same receipt again and verify the duplicate prompt on this installation.
