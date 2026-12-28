@@ -1152,13 +1152,13 @@ class _ReviewState extends State<ReviewCard> {
                         selected: d.intent == i,
                         onSelected: (_) => change(() {
                           d.intent = i;
+                          c.syncRecords();
                           edit = true;
                           r.debtId = null;
                           if (i != Intent.shared) {
                             r.group = null;
                             r.selected.clear();
                             r.payer = null;
-                            r.listener?.cancel();
                           }
                           if (i == Intent.expense || i == Intent.shared) {
                             d.person = '';

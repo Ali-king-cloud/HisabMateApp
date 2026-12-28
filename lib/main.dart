@@ -14,6 +14,7 @@ import 'controllers/dashboard_controller.dart';
 import 'controllers/debt_controller.dart';
 import 'controllers/friends_controller.dart';
 import 'database/firestore_database.dart';
+import 'database/assistant_repository.dart';
 import 'database/sqflite_initializer.dart';
 import 'database/sync_service.dart'; 
 import 'firebase_options.dart';
@@ -50,6 +51,7 @@ class HisabMateApp extends StatelessWidget {
       initialBinding: BindingsBuilder(() {
         final database = FirestoreDatabase();
         Get.put<FirestoreDatabase>(database);
+        Get.create<AssistantRepository>(() => AssistantRepository(database));
         final syncService = SyncService(firestoreDatabase: database);
         Get.put<SyncService>(syncService);
         unawaited(syncService.start());
