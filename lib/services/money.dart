@@ -50,7 +50,9 @@ Map<String, int> outstandingByCurrency(
   String direction,
 ) {
   final totals = <String, int>{};
-  for (final debt in debts.where((d) => d.direction == direction)) {
+  for (final debt in debts.where(
+    (d) => d.direction == direction && d.status != 'paid',
+  )) {
     final remaining =
         debt.remainingAmount ?? debt.totalAmount - debt.paidAmount;
     if (!remaining.isFinite ||
@@ -78,14 +80,48 @@ String outstandingLabel(
   try {
     final totals = outstandingByCurrency(debts, direction);
     final keys = totals.keys.toList()..sort();
-    return keys.isEmpty
+    final label = keys.isEmpty
         ? '$defaultCurrency 0'
         : keys
               .map((k) => '$k ${(totals[k]! / 100).toStringAsFixed(2)}')
               .join('\n');
+    return debts.any(
+          (d) =>
+              d.direction == direction && (d.paymentPending || d.isPendingSync),
+        )
+        ? '$label\nPending sync'
+        : label;
   } on StateError {
     return 'Review balances';
   } on ArgumentError {
     return 'Review balances';
   }
+}
+
+int dueFirst(DebtModel a, DebtModel b) {
+  final x = a.dueDate, y = b.dueDate;
+  return x == null
+      ? (y == null ? 0 : 1)
+      : y == null
+      ? -1
+      : x.compareTo(y);
+}
+
+int validatedPayment(DebtModel debt, int minor, DateTime date) {
+  final total = moneyMinor(debt.totalAmount),
+      paid = moneyMinor(debt.paidAmount);
+  if (!['lent', 'borrowed'].contains(debt.direction) ||
+      !RegExp(r'^[A-Z]{3}$').hasMatch(debt.currency) ||
+      debt.status == 'paid' ||
+      paid < 0 ||
+      debt.paymentPending ||
+      minor <= 0 ||
+      minor > total - paid ||
+      debt.remainingAmount != null &&
+          moneyMinor(debt.remainingAmount!) != total - paid) {
+    throw StateError('Check the debt and outstanding balance.');
+  }
+  if (date.isAfter(DateTime.now()) || debt.issuedDate?.isAfter(date) == true)
+    throw StateError('Check the repayment date.');
+  return paid + minor;
 }

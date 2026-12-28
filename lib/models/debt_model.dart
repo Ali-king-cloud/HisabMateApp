@@ -20,6 +20,7 @@ class DebtModel {
     this.updatedAt,
     this.settledAt,
     this.isPendingSync = false,
+    this.paymentPending = false,
   });
 
   final String? debtId;
@@ -39,7 +40,17 @@ class DebtModel {
   final DateTime? createdAt;
   final DateTime? updatedAt;
   final DateTime? settledAt;
-  final bool isPendingSync;
+  final bool isPendingSync, paymentPending;
+  DebtModel withPaymentPending() => DebtModel.fromMap(
+    {
+      ...toMap(),
+      'createdAt': createdAt,
+      'updatedAt': updatedAt,
+      'settledAt': settledAt,
+    },
+    isPendingSync: isPendingSync,
+    paymentPending: true,
+  );
 
   factory DebtModel.fromFirestore(
     DocumentSnapshot<Map<String, dynamic>> snapshot,
@@ -52,9 +63,13 @@ class DebtModel {
     Map<String, dynamic> map, {
     String? id,
     bool isPendingSync = false,
+    bool paymentPending = false,
   }) {
-    final total = (map['totalAmount'] as num?)?.toDouble() ?? 0;
-    final paid = (map['paidAmount'] as num?)?.toDouble() ?? 0;
+    double? amount(String key) => map['${key}Minor'] is int
+        ? (map['${key}Minor'] as int) / 100
+        : (map[key] as num?)?.toDouble();
+    final total = amount('totalAmount') ?? 0;
+    final paid = amount('paidAmount') ?? 0;
     return DebtModel(
       debtId: id ?? map['debtId'] as String?,
       direction: map['direction'] as String? ?? 'lent',
@@ -62,8 +77,7 @@ class DebtModel {
       title: map['title'] as String? ?? '',
       totalAmount: total,
       paidAmount: paid,
-      remainingAmount:
-          (map['remainingAmount'] as num?)?.toDouble() ?? total - paid,
+      remainingAmount: amount('remainingAmount') ?? total - paid,
       currency: map['currency'] as String? ?? 'PKR',
       status: map['status'] as String? ?? (paid > 0 ? 'partial' : 'pending'),
       personContact: map['personContact'] as String?,
@@ -75,6 +89,7 @@ class DebtModel {
       updatedAt: _readDate(map['updatedAt']),
       settledAt: _readDate(map['settledAt']),
       isPendingSync: isPendingSync,
+      paymentPending: paymentPending,
     );
   }
 

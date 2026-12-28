@@ -455,6 +455,9 @@ class FirestoreDatabase {
     bool background = false,
     WriteIdentity? identity,
   }) async {
+    if (!['lent', 'borrowed'].contains(debt.direction) ||
+        !RegExp(r'^[A-Z]{3}$').hasMatch(debt.currency))
+      throw ArgumentError('Check loan direction and currency.');
     final totalMinor = moneyMinor(debt.totalAmount);
     final paidMinor = moneyMinor(debt.paidAmount);
     final totalAmount = totalMinor / 100;
@@ -560,6 +563,16 @@ class FirestoreDatabase {
         isPendingSync: true,
       ),
       idOf: (debt) => debt.debtId!,
+      decorate: (rows, writes) {
+        final ids = {
+          for (final w in writes)
+            if (w.entity == 'repayment') w.payload['debtId'],
+        };
+        return [
+          for (final r in rows)
+            ids.contains(r.debtId) ? r.withPaymentPending() : r,
+        ]..sort(dueFirst);
+      },
     );
   }
 
@@ -597,20 +610,26 @@ class FirestoreDatabase {
       final profileSnapshot = await transaction.get(profileRef);
 
       final debt = debtSnapshot.data()!;
-      final totalMinor = moneyMinor(debt['totalAmount'] as num);
-      final oldPaidMinor = moneyMinor(debt['paidAmount'] as num);
+      final current = DebtModel.fromMap(debt, id: debtId);
+      final totalMinor = moneyMinor(current.totalAmount);
       if (queued != null) {
-        for (final key in ['direction', 'currency', 'personName']) {
+        for (final key in [
+          'direction',
+          'currency',
+          'personName',
+          if (queued.payload.containsKey('personContact')) 'personContact',
+        ]) {
           if (queued.payload[key] != debt[key]) {
             throw StateError('Debt details changed. Review this repayment.');
           }
         }
       }
       final repaymentMinor = moneyMinor(amount);
-      final paidMinor = oldPaidMinor + repaymentMinor;
-      if (repaymentMinor <= 0 || oldPaidMinor < 0 || paidMinor > totalMinor) {
-        throw StateError('Repayment exceeds the outstanding balance.');
-      }
+      final paidMinor = validatedPayment(
+        current,
+        repaymentMinor,
+        paidAt?.toDate() ?? DateTime.now(),
+      );
       final clampedPaid = paidMinor / 100;
       final remainingAmount = (totalMinor - paidMinor) / 100;
       final status = remainingAmount == 0 ? 'paid' : 'partial';
@@ -621,6 +640,8 @@ class FirestoreDatabase {
         'repaymentId': repaymentRef.id,
         'amount': repaymentMinor / 100,
         'amountMinor': repaymentMinor,
+        'currency': current.currency,
+        'direction': current.direction,
         'paymentMethod': paymentMethod,
         'note': note,
         'paidAt': paidAt ?? now,
@@ -1215,15 +1236,11 @@ class FirestoreDatabase {
     int minor,
     DateTime paidAt, {
     WriteIdentity? identity,
+    String paymentMethod = 'unspecified',
+    String? note,
   }) async {
     final uid = requiredUid;
-    if (minor <= 0 ||
-        minor >
-            ((debt.remainingAmount ?? (debt.totalAmount - debt.paidAmount)) *
-                    100)
-                .round()) {
-      throw StateError('Check the outstanding balance.');
-    }
+    validatedPayment(debt, minor, paidAt);
     final id = userRef(uid).collection('activities').doc(identity?.id).id;
     await DatabaseHelper.instance.enqueueWrite(
       id: 'repayment_$id',
@@ -1234,6 +1251,9 @@ class FirestoreDatabase {
       payload: {
         'debtId': debt.debtId!,
         'minor': minor,
+        'paymentMethod': paymentMethod,
+        'note': note,
+        'personContact': debt.personContact,
         'paidAt': paidAt,
         'direction': debt.direction,
         'currency': debt.currency,
@@ -1294,7 +1314,9 @@ class FirestoreDatabase {
       await recordRepayment(
         debtId: write.payload['debtId'] as String,
         amount: (write.payload['minor'] as int) / 100,
-        paymentMethod: 'unspecified',
+        paymentMethod:
+            write.payload['paymentMethod'] as String? ?? 'unspecified',
+        note: write.payload['note'] as String?,
         paidAt: Timestamp.fromDate(
           DateTime.parse(write.payload['paidAt'] as String),
         ),
@@ -1557,6 +1579,7 @@ class FirestoreDatabase {
     fromSnapshot,
     required T Function(PendingWrite) fromPending,
     required String Function(T) idOf,
+    List<T> Function(List<T>, List<PendingWrite>)? decorate,
   }) {
     final owner = requiredUid;
     return Stream<List<T>>.multi((controller) {
@@ -1593,7 +1616,8 @@ class FirestoreDatabase {
           if (!isCancelled &&
               generation == emission &&
               (latestSnapshot != null || pendingValues.isNotEmpty)) {
-            controller.add(<T>[...pendingValues.reversed, ...values.values]);
+            final rows = <T>[...pendingValues.reversed, ...values.values];
+            controller.add(decorate?.call(rows, pendingWrites) ?? rows);
           }
         } catch (error, stackTrace) {
           if (!isCancelled && generation == emission) {

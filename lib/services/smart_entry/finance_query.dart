@@ -350,7 +350,11 @@ class FinanceQuery {
             ? ''
             : ' • due ${due.year}-${due.month.toString().padLeft(2, '0')}-${due.day.toString().padLeft(2, '0')}';
         lines.add(
-          '${d.personName} — $currency ${_amount(amount)} • $direction$date${d.isPendingSync ? ' • pending sync' : ''}',
+          '${d.personName} — $currency ${_amount(amount)} • $direction$date${d.paymentPending
+              ? ' • payment pending'
+              : d.isPendingSync
+              ? ' • pending sync'
+              : ''}',
         );
       }
       final keys = totals.keys.toList()..sort();

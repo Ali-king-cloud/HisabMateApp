@@ -1,3 +1,7 @@
+import '../database/local_database.dart';
+import '../services/ledger.dart';
+import 'ledger_screen.dart' show confirmAction;
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:get/get.dart';
@@ -440,6 +444,7 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
     final amountController = TextEditingController();
     final noteController = TextEditingController();
 
+    WriteIdentity? operation;
     String paymentMethod = 'cash';
     bool isSaving = false;
 
@@ -549,7 +554,10 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                           if (parsed == null || parsed <= 0) {
                             return 'Enter an amount greater than 0';
                           }
-                          if (parsed > remaining + 0.001) {
+                          if (parseMinor(value!.trim().replaceAll(',', '')) ==
+                              null)
+                            return 'Use at most two decimals.';
+                          if (moneyMinor(parsed) > moneyMinor(remaining)) {
                             return 'Cannot exceed remaining ${_formatAmount(remaining, currency: currency)}';
                           }
                           return null;
@@ -614,21 +622,39 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                                         '',
                                       ),
                                     );
-                                    await _debtController.recordRepayment(
-                                      debtId: debtId,
-                                      amount: amount,
-                                      paymentMethod: paymentMethod,
-                                      note: noteController.text.trim().isEmpty
-                                          ? null
-                                          : noteController.text.trim(),
-                                    );
+                                    final minor = moneyMinor(amount);
+                                    final fingerprint =
+                                        'payment:$debtId:${debt.currency}:$minor';
+                                    if (operation?.fingerprint != fingerprint)
+                                      operation = WriteIdentity(fingerprint);
+                                    Future<void> submit() =>
+                                        _debtController.queueRepayment(
+                                          debt,
+                                          minor,
+                                          DateTime.now(),
+                                          identity: operation,
+                                          paymentMethod: paymentMethod,
+                                          note: noteController.text.trim(),
+                                        );
+                                    try {
+                                      await submit();
+                                    } on PossibleDuplicate {
+                                      if (!sheetContext.mounted) return;
+                                      if (!await confirmAction(
+                                        sheetContext,
+                                        'A similar payment was recorded recently. Record a separate payment?',
+                                        'Record another',
+                                      )) {
+                                        if (sheetContext.mounted)
+                                          setModalState(() => isSaving = false);
+                                        return;
+                                      }
+                                      operation!.allowDuplicate = true;
+                                      await submit();
+                                    }
                                     if (!sheetContext.mounted) return;
                                     Navigator.pop(sheetContext);
-                                    _showSnackBar(
-                                      amount >= remaining
-                                          ? 'Debt fully settled!'
-                                          : 'Installment recorded',
-                                    );
+                                    _showSnackBar('Repayment queued for sync.');
                                   } catch (e) {
                                     if (sheetContext.mounted) {
                                       setModalState(() => isSaving = false);
@@ -1184,7 +1210,9 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                   ),
                 ),
               IconButton(
-                onPressed: () => _confirmDeleteDebt(debtId, personName),
+                onPressed: debt.paymentPending || debt.isPendingSync
+                    ? null
+                    : () => _confirmDeleteDebt(debtId, personName),
                 icon: const Icon(
                   Icons.delete_outline,
                   color: Colors.grey,
@@ -1194,6 +1222,8 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
               ),
             ],
           ),
+          if (debt.paymentPending)
+            const Text('Repayment pending sync · balance before payment'),
           const SizedBox(height: 12),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1286,7 +1316,7 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                 ),
               ),
               const SizedBox(width: 8),
-              if (remaining > 0)
+              if (remaining > 0 && !debt.paymentPending)
                 Expanded(
                   child: ElevatedButton.icon(
                     onPressed: () => _showRepaymentSheet(debtId, debt),

@@ -32,6 +32,7 @@ List<DebtModel> matchingDebts(SmartDraft d, Iterable<DebtModel> debts) => debts
           d.intent.payment &&
           x.debtId != null &&
           x.status != 'paid' &&
+          !x.paymentPending &&
           balance(x) > 0 &&
           x.direction == d.intent.direction &&
           x.currency == d.currency &&

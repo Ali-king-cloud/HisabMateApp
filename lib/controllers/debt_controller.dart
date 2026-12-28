@@ -16,7 +16,16 @@ class DebtController extends GetxController {
     int minor,
     DateTime date, {
     WriteIdentity? identity,
-  }) => _database.queueRepayment(debt, minor, date, identity: identity);
+    String paymentMethod = 'unspecified',
+    String? note,
+  }) => _database.queueRepayment(
+    debt,
+    minor,
+    date,
+    identity: identity,
+    paymentMethod: paymentMethod,
+    note: note,
+  );
   Future<String> addDebt(
     DebtModel debt, {
     bool background = false,
