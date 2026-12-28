@@ -1606,60 +1606,66 @@ class FirestoreDatabase {
   }) {
     final owner = requiredUid;
     return Stream<List<T>>.multi((controller) {
-      QuerySnapshot<Map<String, dynamic>>? latestSnapshot;
-      var isCancelled = false;
-      var emission = 0;
-
-      Future<void> emit() async {
-        final generation = ++emission;
+      Map<String, T>? remote;
+      List<PendingWrite>? queue;
+      bool current() => FirebaseAuth.instance.currentUser?.uid == owner;
+      void emit() {
+        final pending = queue;
+        if (!current() || pending == null) return;
         try {
-          final currentUid = FirebaseAuth.instance.currentUser?.uid;
-          if (currentUid != owner) return;
-          final pendingWrites = await DatabaseHelper.instance.getPendingWrites(
-            uid: owner,
-          );
-          if (FirebaseAuth.instance.currentUser?.uid != owner) return;
-          final values = <String, T>{};
-          if (latestSnapshot != null) {
-            for (final doc in latestSnapshot!.docs) {
-              final value = fromSnapshot(doc);
-              values[idOf(value)] = value;
-            }
-          }
-          final pendingValues = <T>[];
-          for (final write in pendingWrites) {
-            if (write.failure == null &&
-                write.entity == entity &&
-                matchesPending(write)) {
-              if (!values.containsKey(write.documentId)) {
-                pendingValues.add(fromPending(write));
-              }
-            }
-          }
-          if (!isCancelled &&
-              generation == emission &&
-              (latestSnapshot != null || pendingValues.isNotEmpty)) {
-            final rows = <T>[...pendingValues.reversed, ...values.values];
-            controller.add(decorate?.call(rows, pendingWrites) ?? rows);
-          }
-        } catch (error, stackTrace) {
-          if (!isCancelled && generation == emission) {
-            controller.addError(error, stackTrace);
-          }
+          final local = [
+            for (final write in pending)
+              if (write.failure == null &&
+                  write.entity == entity &&
+                  matchesPending(write) &&
+                  !(remote?.containsKey(write.documentId) ?? false))
+                fromPending(write),
+          ];
+          if (remote == null && local.isEmpty) return;
+          final rows = <T>[...local.reversed, ...?remote?.values];
+          controller.add(decorate?.call(rows, pending) ?? rows);
+        } catch (error, stack) {
+          controller.addError(error, stack);
         }
       }
 
+      void remoteError(Object e, StackTrace stack) {
+        remote = null;
+        controller.addError(e, stack);
+      }
+
       final remoteSubscription = snapshots.listen((snapshot) {
-        latestSnapshot = snapshot;
-        emit();
-      }, onError: controller.addError);
-      final localSubscription = DatabaseHelper.instance.pendingWriteChanges
-          .listen((_) => emit(), onError: controller.addError);
-      emit();
+        if (!current()) return;
+        try {
+          // Queue notifications never decode a Firestore document again.
+          final values = <String, T>{};
+          for (final doc in snapshot.docs) {
+            final value = fromSnapshot(doc);
+            values[idOf(value)] = value;
+          }
+          remote = values;
+          emit();
+        } catch (e, stack) {
+          remoteError(e, stack);
+        }
+      }, onError: remoteError);
+      final localSubscription = DatabaseHelper.instance
+          .watchPending(owner)
+          .listen(
+            (writes) {
+              queue = writes;
+              emit();
+            },
+            onError: (Object e, StackTrace stack) {
+              queue = null;
+              controller.addError(e, stack);
+            },
+          );
       controller.onCancel = () async {
-        isCancelled = true;
-        await remoteSubscription.cancel();
-        await localSubscription.cancel();
+        await Future.wait([
+          remoteSubscription.cancel(),
+          localSubscription.cancel(),
+        ]);
       };
     });
   }

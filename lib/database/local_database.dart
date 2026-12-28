@@ -5,6 +5,8 @@ import 'dart:math';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
 
+import 'shared_query.dart';
+
 /// Identity of one confirmed user operation, distinct from its duplicate hint.
 class WriteIdentity {
   WriteIdentity(this.fingerprint, {this.allowDuplicate = false})
@@ -355,6 +357,13 @@ class DatabaseHelper {
     );
   }
 
+  late final _pending = SharedQuery<String, List<PendingWrite>>(
+    (owner) async => List.unmodifiable(await getPendingWrites(uid: owner)),
+    _pendingChanges.stream,
+  );
+
+  Stream<List<PendingWrite>> watchPending(String owner) =>
+      _pending.watch(owner);
   Stream<void> get pendingWriteChanges => _pendingChanges.stream;
 
   Future<void> enqueueWrite({

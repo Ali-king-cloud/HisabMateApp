@@ -29,9 +29,24 @@ class LedgerRepository {
     );
   }
 
-  Stream<LedgerBatch> pages(Window w) async* {
+  // A loan, group expense or retry counter update must not reset pagination.
+  Stream<List<PendingWrite>> watchExpenses() => DatabaseHelper.instance
+      .watchPending(uid)
+      .map((rows) => rows.where((w) => w.entity == 'personal_expense').toList())
+      .distinct(
+        (a, b) =>
+            a.length == b.length &&
+            a.indexed.every((entry) {
+              final (i, row) = entry;
+              return row.id == b[i].id && row.failure == b[i].failure;
+            }),
+      );
+
+  Stream<LedgerBatch> pages(Window w, {List<PendingWrite>? snapshot}) async* {
     check();
-    final pending = await DatabaseHelper.instance.getPendingWrites(uid: uid);
+    final pending =
+        snapshot ?? await DatabaseHelper.instance.getPendingWrites(uid: uid);
+    check();
     yield LedgerBatch(
       [
         for (final row in pending)

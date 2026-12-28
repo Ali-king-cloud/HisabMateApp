@@ -25,7 +25,8 @@ class LedgerController extends GetxController {
   String? error;
   bool busy = false, expired = false, saving = false;
   StreamSubscription<LedgerBatch>? _stream;
-  StreamSubscription<void>? _pending;
+  StreamSubscription<List<PendingWrite>>? _pending;
+  List<PendingWrite>? _snapshot;
   StreamSubscription<User?>? _auth;
   @override
   void onInit() {
@@ -34,6 +35,8 @@ class LedgerController extends GetxController {
       if (user?.uid != repo.uid) {
         expired = true;
         _stream?.cancel();
+        _pending?.cancel();
+        _snapshot = null;
         ledger = Ledger();
         recent.clear();
         rows = [];
@@ -43,10 +46,17 @@ class LedgerController extends GetxController {
         update();
       }
     });
-    _pending = DatabaseHelper.instance.pendingWriteChanges.listen((_) {
-      if (!expired) reload();
-    });
-    reload();
+    busy = true;
+    _pending = repo.watchExpenses().listen(
+      (rows) {
+        _snapshot = rows;
+        reload();
+      },
+      onError: (Object error) {
+        _snapshot = null;
+        reload();
+      },
+    );
   }
 
   List<Spending> rows = [];
@@ -152,7 +162,7 @@ class LedgerController extends GetxController {
     busy = true;
     filter();
     _stream = repo
-        .pages(window)
+        .pages(window, snapshot: _snapshot)
         .listen(
           (batch) {
             ledger.append(batch, window);
