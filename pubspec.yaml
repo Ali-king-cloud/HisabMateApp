@@ -53,6 +53,10 @@ dependencies:
   image_picker: ^1.2.4
   google_mlkit_text_recognition: ^1.0.3
 dev_dependencies:
+  cloud_firestore_web: ^5.9.0
+  firebase_core_web: ^4.2.0
+  flutter_web_plugins:
+    sdk: flutter
   flutter_test:
     sdk: flutter
 
