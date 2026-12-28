@@ -48,6 +48,17 @@ class PendingWrite {
   final DateTime? nextAttemptAt;
 }
 
+/// Queued payloads are immutable for an operation ID. Retry counters and
+/// timestamps affect queue management, but do not change financial rows.
+bool samePendingRows(List<PendingWrite> a, List<PendingWrite> b) =>
+    a.length == b.length &&
+    a.indexed.every((entry) {
+      final (i, row) = entry;
+      return row.id == b[i].id &&
+          row.uid == b[i].uid &&
+          row.failure == b[i].failure;
+    });
+
 class DatabaseHelper {
   static Database? _database;
   static final DatabaseHelper instance = DatabaseHelper._();
@@ -364,7 +375,6 @@ class DatabaseHelper {
 
   Stream<List<PendingWrite>> watchPending(String owner) =>
       _pending.watch(owner);
-  Stream<void> get pendingWriteChanges => _pendingChanges.stream;
 
   Future<void> enqueueWrite({
     required String id,

@@ -2,8 +2,26 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hisabmateapp/database/shared_query.dart';
+import 'package:hisabmateapp/database/local_database.dart';
 
 void main() {
+  test('retry metadata leaves rows unchanged while owner and failure changes invalidate them', () {
+    PendingWrite write({String uid = 'one', int tries = 0, String? failure}) =>
+        PendingWrite(
+          id: 'op',
+          uid: uid,
+          entity: 'debt',
+          documentId: 'loan',
+          payload: const {},
+          createdAt: DateTime(2026),
+          attempts: tries,
+          failure: failure,
+        );
+    expect(samePendingRows([write()], [write(tries: 1)]), isTrue);
+    expect(samePendingRows([write()], [write(uid: 'two')]), isFalse);
+    expect(samePendingRows([write()], [write(failure: 'review')]), isFalse);
+    expect(samePendingRows([write()], []), isFalse);
+  });
   test(
     'one read per owner, replay only to active views, release on last cancel',
     () async {

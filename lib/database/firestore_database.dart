@@ -564,6 +564,7 @@ class FirestoreDatabase {
         isPendingSync: true,
       ),
       idOf: (debt) => debt.debtId!,
+      relatedEntity: 'repayment',
       decorate: (rows, writes) {
         final ids = {
           for (final w in writes)
@@ -1603,6 +1604,7 @@ class FirestoreDatabase {
     required T Function(PendingWrite) fromPending,
     required String Function(T) idOf,
     List<T> Function(List<T>, List<PendingWrite>)? decorate,
+    String? relatedEntity,
   }) {
     final owner = requiredUid;
     return Stream<List<T>>.multi((controller) {
@@ -1617,7 +1619,6 @@ class FirestoreDatabase {
             for (final write in pending)
               if (write.failure == null &&
                   write.entity == entity &&
-                  matchesPending(write) &&
                   !(remote?.containsKey(write.documentId) ?? false))
                 fromPending(write),
           ];
@@ -1653,7 +1654,14 @@ class FirestoreDatabase {
           .watchPending(owner)
           .listen(
             (writes) {
-              queue = writes;
+              final relevant = [
+                for (final write in writes)
+                  if (write.entity == relatedEntity ||
+                      (write.entity == entity && matchesPending(write)))
+                    write,
+              ];
+              if (queue != null && samePendingRows(queue!, relevant)) return;
+              queue = relevant;
               emit();
             },
             onError: (Object e, StackTrace stack) {

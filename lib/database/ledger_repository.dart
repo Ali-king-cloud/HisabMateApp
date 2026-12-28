@@ -33,14 +33,7 @@ class LedgerRepository {
   Stream<List<PendingWrite>> watchExpenses() => DatabaseHelper.instance
       .watchPending(uid)
       .map((rows) => rows.where((w) => w.entity == 'personal_expense').toList())
-      .distinct(
-        (a, b) =>
-            a.length == b.length &&
-            a.indexed.every((entry) {
-              final (i, row) = entry;
-              return row.id == b[i].id && row.failure == b[i].failure;
-            }),
-      );
+      .distinct(samePendingRows);
 
   Stream<LedgerBatch> pages(Window w, {List<PendingWrite>? snapshot}) async* {
     check();
