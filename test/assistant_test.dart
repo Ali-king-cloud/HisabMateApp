@@ -73,14 +73,45 @@ void main() {
     api = FakeApi();
     c = SmartEntryController('PKR', api: api, engine: engine);
   });
+  test('multilingual questions and mixed instructions stay local', () async {
+    for (final text in [
+      'Ali ne kitne paisay dene hain',
+      'علی نے کتنے پیسے دینے ہیں؟',
+      'list payables',
+      'Show borrowed items',
+      'My groups',
+      'Due next 7 days',
+      'what about Ali',
+      'Pending sync',
+      'Ali ko kitne diye',
+      'I lent Ali 500 and how much do I owe',
+      'show my income',
+      'balance',
+    ]) {
+      await c.reviewInput(text, online: true);
+      expect(c.answer, isNotNull, reason: text);
+      expect(c.reviews, isEmpty);
+      expect(api.calls, 0);
+    }
+  });
   test('read-only answers and follow-ups never call transaction AI', () async {
     c.debtsLoaded = true;
     c.pendingLoaded = true;
     c.debts = const [
-      DebtModel(direction: 'lent', personName: 'Ahmed', title: 'Loan',
-          totalAmount: 500, paidAmount: 100),
-      DebtModel(direction: 'lent', personName: 'Ali', title: 'Loan',
-          totalAmount: 100, currency: 'USD'),
+      DebtModel(
+        direction: 'lent',
+        personName: 'Ahmed',
+        title: 'Loan',
+        totalAmount: 500,
+        paidAmount: 100,
+      ),
+      DebtModel(
+        direction: 'lent',
+        personName: 'Ali',
+        title: 'Loan',
+        totalAmount: 100,
+        currency: 'USD',
+      ),
     ];
     await c.reviewInput('Who owes me?', online: true);
     expect(c.answer!.lines, contains('Receivable • PKR 400.00'));

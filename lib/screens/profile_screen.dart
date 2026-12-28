@@ -139,7 +139,11 @@ class ProfileScreen extends StatelessWidget {
                             Expanded(
                               child: _BalanceCard(
                                 label: 'TO RECEIVE',
-                                amount: outstandingLabel(debts, 'lent', defaultCurrency: currency),
+                                amount: outstandingLabel(
+                                  debts,
+                                  'lent',
+                                  defaultCurrency: currency,
+                                ),
                                 icon: Icons.south_west_rounded,
                                 color: green,
                               ),
@@ -148,7 +152,11 @@ class ProfileScreen extends StatelessWidget {
                             Expanded(
                               child: _BalanceCard(
                                 label: 'TO PAY',
-                                amount: outstandingLabel(debts, 'borrowed', defaultCurrency: currency),
+                                amount: outstandingLabel(
+                                  debts,
+                                  'borrowed',
+                                  defaultCurrency: currency,
+                                ),
                                 icon: Icons.north_east_rounded,
                                 color: const Color(0xFFE36A58),
                               ),
@@ -306,9 +314,7 @@ class ProfileScreen extends StatelessWidget {
               children: [
                 TextFormField(
                   controller: nameController,
-                  decoration: const InputDecoration(
-                    labelText: 'Display name',
-                  ),
+                  decoration: const InputDecoration(labelText: 'Display name'),
                   validator: (value) => value?.trim().isNotEmpty == true
                       ? null
                       : 'Enter your name.',
@@ -355,9 +361,8 @@ class ProfileScreen extends StatelessWidget {
     nameController.dispose();
     phoneController.dispose();
     if (saved == true && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Profile updated')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Profile updated')));
     }
   }
 

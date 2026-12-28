@@ -54,8 +54,10 @@ class TestSpeechOrchestrator extends SpeechOrchestrator {
   @override
   Stream<bool> get networkChanges => const Stream<bool>.empty();
   @override
-  Future<void> startDeviceSpeech(ValueChanged<String> onTranscript,
-      {bool allowOnline = false}) async {
+  Future<void> startDeviceSpeech(
+    ValueChanged<String> onTranscript, {
+    bool allowOnline = false,
+  }) async {
     usedOnline = allowOnline;
     deviceSpeechStarts++;
   }
@@ -66,6 +68,7 @@ class DelayedVoiceController extends TestController {
   @override
   Future<bool> cloudVoiceAvailable() => preflight.future;
 }
+
 class FlappingSpeechOrchestrator extends TestSpeechOrchestrator {
   FlappingSpeechOrchestrator() : super(connected: true);
   final changes = StreamController<bool>.broadcast();
@@ -74,6 +77,29 @@ class FlappingSpeechOrchestrator extends TestSpeechOrchestrator {
 }
 
 void main() {
+  test('read-only contact choice and account reset', () async {
+    final c = TestController()
+      ..debtsLoaded = true
+      ..debts = [
+        for (final id in ['a', 'b'])
+          DebtModel(
+            personContact: id,
+            direction: 'lent',
+            personName: 'Ali',
+            title: 'loan',
+            totalAmount: id == 'a' ? 1 : 2,
+          ),
+      ];
+    await c.reviewInput('How much does Ali owe me in rupees?', online: true);
+    expect(c.answer!.choices, ['a', 'b']);
+    c.chooseContact('b');
+    await c.reviewInput('same person', online: true);
+    expect(c.answer!.lines, contains('Receivable • PKR 2.00'));
+    c.accountChanged('bob');
+    expect(c.answer, isNull);
+    expect(c.debts, isEmpty);
+    expect(c.writes, 0);
+  });
   final debt = DebtModel(
     debtId: 'a',
     personName: 'Ali',
@@ -234,10 +260,7 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    expect(
-      find.text('Using phone speech · Groq unavailable'),
-      findsOneWidget,
-    );
+    expect(find.text('Using phone speech · Groq unavailable'), findsOneWidget);
     await t.tap(find.byIcon(mui.Icons.mic_rounded));
     await t.pumpAndSettle();
     expect(orchestrator.deviceSpeechStarts, 1);
@@ -248,27 +271,36 @@ void main() {
     await t.pumpAndSettle();
     expect(orchestrator.usedOnline, isTrue);
   });
-  testWidgets('stale cloud preflight cannot overwrite offline state', (t) async {
+  testWidgets('stale cloud preflight cannot overwrite offline state', (
+    t,
+  ) async {
     final c = DelayedVoiceController();
     final orchestrator = FlappingSpeechOrchestrator();
     addTearDown(orchestrator.changes.close);
-    await t.pumpWidget(GetMaterialApp(
-      localizationsDelegates: const [mui.DefaultMaterialLocalizations.delegate],
-      builder: (context, child) => mui.Theme(
-        data: mui.ThemeData(primarySwatch: mui.Colors.green),
-        child: mui.ScaffoldMessenger(child: child!)),
-      home: mui.Scaffold(body: SmartEntrySheet(controller:c,orchestrator:orchestrator)),
-    ));
+    await t.pumpWidget(
+      GetMaterialApp(
+        localizationsDelegates: const [
+          mui.DefaultMaterialLocalizations.delegate,
+        ],
+        builder: (context, child) => mui.Theme(
+          data: mui.ThemeData(primarySwatch: mui.Colors.green),
+          child: mui.ScaffoldMessenger(child: child!),
+        ),
+        home: mui.Scaffold(
+          body: SmartEntrySheet(controller: c, orchestrator: orchestrator),
+        ),
+      ),
+    );
     await t.pump();
     orchestrator.changes.add(false);
     await t.pump();
     c.preflight.complete(true);
     await t.pumpAndSettle();
-    expect(find.text('Offline · device speech if supported'),findsOneWidget);
-    expect(find.text('Online · Groq voice ready'),findsNothing);
+    expect(find.text('Offline · device speech if supported'), findsOneWidget);
+    expect(find.text('Online · Groq voice ready'), findsNothing);
     await t.tap(find.byIcon(mui.Icons.mic_rounded));
     await t.pumpAndSettle();
-    expect(orchestrator.deviceSpeechStarts,1);
+    expect(orchestrator.deviceSpeechStarts, 1);
   });
   testWidgets(
     'Home keeps AI Assistant immediately above the existing add action',

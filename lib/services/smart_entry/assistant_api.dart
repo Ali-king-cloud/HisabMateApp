@@ -106,7 +106,10 @@ class FirebaseAssistant implements AssistantApi {
       return cached.value;
     }
     final available =
-        (await _request('assistantStatus', {'check': true}, preflight: true))['voice'] == true;
+        (await _request('assistantStatus', {
+          'check': true,
+        }, preflight: true))['voice'] ==
+        true;
     _voiceAvailabilityCache[owner] = MapEntry(now, available);
     return available;
   }

@@ -138,50 +138,50 @@ class HomeScreen extends StatelessWidget {
                             : StreamBuilder<
                                 QuerySnapshot<Map<String, dynamic>>
                               >(
-                              stream: dashboardController.watchNotifications(
-                                unreadOnly: true,
-                              ),
-                              builder: (context, snapshot) {
-                                final unreadCount =
-                                    snapshot.data?.docs.length ?? 0;
-                                return Stack(
-                                  clipBehavior: Clip.none,
-                                  children: [
-                                    const Icon(Icons.notifications_none),
-                                    if (unreadCount > 0)
-                                      Positioned(
-                                        right: -7,
-                                        top: -5,
-                                        child: Container(
-                                          constraints: const BoxConstraints(
-                                            minWidth: 17,
-                                            minHeight: 17,
-                                          ),
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 4,
-                                          ),
-                                          decoration: const BoxDecoration(
-                                            color: red,
-                                            shape: BoxShape.circle,
-                                          ),
-                                          child: Center(
-                                            child: Text(
-                                              unreadCount > 9
-                                                  ? '9+'
-                                                  : '$unreadCount',
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.bold,
+                                stream: dashboardController.watchNotifications(
+                                  unreadOnly: true,
+                                ),
+                                builder: (context, snapshot) {
+                                  final unreadCount =
+                                      snapshot.data?.docs.length ?? 0;
+                                  return Stack(
+                                    clipBehavior: Clip.none,
+                                    children: [
+                                      const Icon(Icons.notifications_none),
+                                      if (unreadCount > 0)
+                                        Positioned(
+                                          right: -7,
+                                          top: -5,
+                                          child: Container(
+                                            constraints: const BoxConstraints(
+                                              minWidth: 17,
+                                              minHeight: 17,
+                                            ),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 4,
+                                            ),
+                                            decoration: const BoxDecoration(
+                                              color: red,
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: Center(
+                                              child: Text(
+                                                unreadCount > 9
+                                                    ? '9+'
+                                                    : '$unreadCount',
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
                                               ),
                                             ),
                                           ),
                                         ),
-                                      ),
-                                  ],
-                                );
-                              },
-                            ),
+                                    ],
+                                  );
+                                },
+                              ),
                         tooltip: 'Notifications and reminders',
                       ),
                       IconButton(
@@ -257,10 +257,14 @@ class HomeScreen extends StatelessWidget {
                 const SizedBox(height: 16),
                 // Summary Cards
                 StreamBuilder<List<DebtModel>>(
-                  stream: user == null ? null : Get.find<DebtController>().watchDebts(),
+                  stream: user == null
+                      ? null
+                      : Get.find<DebtController>().watchDebts(),
                   builder: (context, snapshot) {
                     if (snapshot.hasError || !snapshot.hasData) {
-                      return const Center(child: Text('Balances unavailable or loading'));
+                      return const Center(
+                        child: Text('Balances unavailable or loading'),
+                      );
                     }
                     final debts = snapshot.data!;
                     return Padding(
@@ -270,7 +274,11 @@ class HomeScreen extends StatelessWidget {
                           Expanded(
                             child: SummaryCard(
                               title: 'To Receive',
-                              amount: outstandingLabel(debts, 'lent', defaultCurrency: currency),
+                              amount: outstandingLabel(
+                                debts,
+                                'lent',
+                                defaultCurrency: currency,
+                              ),
                               label: 'Receivable',
                               color: green,
                               icon: Icons.arrow_upward,
@@ -278,9 +286,10 @@ class HomeScreen extends StatelessWidget {
                                 Navigator.push(
                                   context,
                                   MaterialPageRoute(
-                                    builder: (context) => const DebtTrackingScreen(
-                                      initialFilter: 'lent',
-                                    ),
+                                    builder: (context) =>
+                                        const DebtTrackingScreen(
+                                          initialFilter: 'lent',
+                                        ),
                                   ),
                                 );
                               },
@@ -290,7 +299,11 @@ class HomeScreen extends StatelessWidget {
                           Expanded(
                             child: SummaryCard(
                               title: 'To Pay',
-                              amount: outstandingLabel(debts, 'borrowed', defaultCurrency: currency),
+                              amount: outstandingLabel(
+                                debts,
+                                'borrowed',
+                                defaultCurrency: currency,
+                              ),
                               label: 'Payable',
                               color: red,
                               icon: Icons.arrow_downward,
@@ -298,9 +311,10 @@ class HomeScreen extends StatelessWidget {
                                 Navigator.push(
                                   context,
                                   MaterialPageRoute(
-                                    builder: (context) => const DebtTrackingScreen(
-                                      initialFilter: 'borrowed',
-                                    ),
+                                    builder: (context) =>
+                                        const DebtTrackingScreen(
+                                          initialFilter: 'borrowed',
+                                        ),
                                   ),
                                 );
                               },

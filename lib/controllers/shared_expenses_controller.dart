@@ -57,7 +57,12 @@ class SharedExpensesController {
     bool background = false,
     WriteIdentity? identity,
   }) {
-    return _db.addGroupExpense(groupId, expense, background: background, identity: identity);
+    return _db.addGroupExpense(
+      groupId,
+      expense,
+      background: background,
+      identity: identity,
+    );
   }
 
   Future<bool> isExpensePendingSync(String expenseId) {
@@ -107,12 +112,15 @@ class SharedExpensesController {
       throw ArgumentError('A title and positive amount are required.');
     }
     final total = moneyMinor(amount);
-    if (total <= 0 || payer.memberId == null) throw ArgumentError('Valid amount and payer required.');
+    if (total <= 0 || payer.memberId == null) {
+      throw ArgumentError('Valid amount and payer required.');
+    }
     if (participants.isEmpty || participants.length > 100) {
       throw ArgumentError('At least one participant is required.');
     }
     if (participants.any((member) => member.memberId == null) ||
-        participants.map((member) => member.memberId).toSet().length != participants.length) {
+        participants.map((member) => member.memberId).toSet().length !=
+            participants.length) {
       throw ArgumentError('Every participant must have a member ID.');
     }
 
@@ -146,11 +154,16 @@ class SharedExpensesController {
     );
   }
 
-  List<int> _exactShares(int total, List<GroupMemberModel> participants,
-      Map<String, double> values) {
+  List<int> _exactShares(
+    int total,
+    List<GroupMemberModel> participants,
+    Map<String, double> values,
+  ) {
     final shares = participants.map((member) {
       final value = values[member.memberId];
-      if (value == null || value < 0) throw ArgumentError('Invalid exact share.');
+      if (value == null || value < 0) {
+        throw ArgumentError('Invalid exact share.');
+      }
       return moneyMinor(value);
     }).toList();
     if (shares.fold<int>(0, (a, b) => a + b) != total) {
@@ -159,8 +172,11 @@ class SharedExpensesController {
     return shares;
   }
 
-  List<int> _percentageShares(int total, List<GroupMemberModel> participants,
-      Map<String, double> values) {
+  List<int> _percentageShares(
+    int total,
+    List<GroupMemberModel> participants,
+    Map<String, double> values,
+  ) {
     final weights = participants.map((member) {
       final value = values[member.memberId];
       if (value == null || value < 0 || value > 100) {

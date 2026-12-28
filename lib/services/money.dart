@@ -5,7 +5,8 @@ const maxMoneyMinor = 1000000000000;
 
 int moneyMinor(num amount) {
   final scaled = amount * 100;
-  if (!scaled.isFinite || scaled.abs() > maxMoneyMinor ||
+  if (!scaled.isFinite ||
+      scaled.abs() > maxMoneyMinor ||
       (scaled - scaled.round()).abs() > 0.00001) {
     throw ArgumentError('Use a finite amount with at most two decimal places.');
   }
@@ -15,17 +16,25 @@ int moneyMinor(num amount) {
 /// Rank fractional remainders without floating point or negative last shares.
 List<int> allocateMinor(int total, List<int> weights) {
   final sum = weights.fold<int>(0, (a, b) => a + b);
-  if (total < 0 || total > maxMoneyMinor || weights.isEmpty ||
-      weights.any((w) => w < 0) || sum <= 0 || sum > 10000) {
+  if (total < 0 ||
+      total > maxMoneyMinor ||
+      weights.isEmpty ||
+      weights.any((w) => w < 0) ||
+      sum <= 0 ||
+      sum > 10000) {
     throw ArgumentError('Invalid split weights.');
   }
   // BigInt also makes the calculation exact on Flutter web.
   final denominator = BigInt.from(sum);
-  final products = weights.map((w) => BigInt.from(total) * BigInt.from(w)).toList();
+  final products = weights
+      .map((w) => BigInt.from(total) * BigInt.from(w))
+      .toList();
   final shares = products.map((p) => (p ~/ denominator).toInt()).toList();
   final order = List<int>.generate(weights.length, (i) => i)
     ..sort((a, b) {
-      final cmp = (products[b] % denominator).compareTo(products[a] % denominator);
+      final cmp = (products[b] % denominator).compareTo(
+        products[a] % denominator,
+      );
       return cmp == 0 ? a.compareTo(b) : cmp;
     });
   final missing = total - shares.fold<int>(0, (a, b) => a + b);
@@ -36,11 +45,17 @@ List<int> allocateMinor(int total, List<int> weights) {
 }
 
 /// Never aggregate unlike currencies. Legacy records are read, not rewritten.
-Map<String, int> outstandingByCurrency(Iterable<DebtModel> debts, String direction) {
+Map<String, int> outstandingByCurrency(
+  Iterable<DebtModel> debts,
+  String direction,
+) {
   final totals = <String, int>{};
   for (final debt in debts.where((d) => d.direction == direction)) {
-    final remaining = debt.remainingAmount ?? debt.totalAmount - debt.paidAmount;
-    if (!remaining.isFinite || remaining < 0 || remaining * 100 > maxMoneyMinor) {
+    final remaining =
+        debt.remainingAmount ?? debt.totalAmount - debt.paidAmount;
+    if (!remaining.isFinite ||
+        remaining < 0 ||
+        remaining * 100 > maxMoneyMinor) {
       throw StateError('Invalid legacy debt balance. Review data.');
     }
     final currency = debt.currency.trim().toUpperCase();
@@ -55,12 +70,19 @@ Map<String, int> outstandingByCurrency(Iterable<DebtModel> debts, String directi
   return totals;
 }
 
-String outstandingLabel(Iterable<DebtModel> debts, String direction, {String defaultCurrency = 'PKR'}) {
+String outstandingLabel(
+  Iterable<DebtModel> debts,
+  String direction, {
+  String defaultCurrency = 'PKR',
+}) {
   try {
     final totals = outstandingByCurrency(debts, direction);
     final keys = totals.keys.toList()..sort();
-    return keys.isEmpty ? '$defaultCurrency 0' :
-        keys.map((k) => '$k ${(totals[k]! / 100).toStringAsFixed(2)}').join('\n');
+    return keys.isEmpty
+        ? '$defaultCurrency 0'
+        : keys
+              .map((k) => '$k ${(totals[k]! / 100).toStringAsFixed(2)}')
+              .join('\n');
   } on StateError {
     return 'Review balances';
   } on ArgumentError {

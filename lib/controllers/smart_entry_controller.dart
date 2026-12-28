@@ -8,6 +8,7 @@ import '../services/smart_entry/financial_context.dart';
 import '../services/smart_entry/finance_query.dart';
 
 import 'package:get/get.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 import '../database/firestore_database.dart';
 import '../database/local_database.dart';
@@ -43,6 +44,7 @@ class Review {
   final SmartDraft d;
   WriteIdentity? identity;
   bool duplicateWarning = false;
+  String? contact;
   String? group, payer, debtId, error;
   bool saving = false, saved = false, manualParticipants = false;
   final selected = <String>{};
@@ -103,6 +105,7 @@ class Review {
     d.person.trim().toLowerCase(),
     if (d.personal || d.intent == Intent.shared)
       d.category.trim().toLowerCase(),
+    if (contact != null) contact,
     d.item.trim().toLowerCase(),
     d.minor,
     d.currency,
@@ -125,6 +128,69 @@ class SmartEntryController extends GetxController {
   bool processing = false, transcribing = false, retryable = false;
   bool transcriptionFailed = false;
   int _generation = 0;
+
+  bool expired = false;
+  int _pendingVersion = 0;
+  final contacts = <String, Set<String>>{};
+  Set<String> matches(String person) =>
+      contacts[person.trim().toLowerCase()] ?? {};
+  String? validate(Review r) {
+    if (expired) return 'Reopen Smart Entry.';
+    final ids = matches(r.d.person);
+    if ((r.d.intent.loan || r.d.intent.item) &&
+        ids.length > 1 &&
+        !ids.contains(r.contact)) {
+      return 'Choose the correct contact.';
+    }
+    return r.validate(debts, groups);
+  }
+
+  AssistantIntent get intent {
+    if (activeQuestion?.kind == FinanceQuestionKind.unsupported) {
+      return AssistantIntent.unsupported;
+    }
+    if (activeQuestion?.kind == FinanceQuestionKind.clarify ||
+        (answer?.choices.isNotEmpty ?? false)) {
+      return AssistantIntent.clarify;
+    }
+    if (activeQuestion != null) return AssistantIntent.query;
+    return reviews.isEmpty || reviews.any((r) => validate(r) != null)
+        ? AssistantIntent.clarify
+        : AssistantIntent.createDraft;
+  }
+
+  void chooseContact(String id) {
+    final q = activeQuestion;
+    if (q != null && (answer?.choices.contains(id) ?? false)) {
+      _showQuestion(q.forContact(id));
+    }
+  }
+
+  void accountChanged(String? current) {
+    if (current == uid || expired) return;
+    expired = true;
+    for (final s in subscriptions) {
+      s.cancel();
+    }
+    for (final r in reviews) {
+      r.listener?.cancel();
+    }
+    _cache.clear();
+    memory.aliases.clear();
+    memory.remember([]);
+    _previousQuestion = activeQuestion = null;
+    reviews.clear();
+    preview = [];
+    debts = [];
+    items = [];
+    groups = [];
+    payments = [];
+    debtsLoaded = groupsLoaded = itemsLoaded = pendingLoaded = false;
+    friends.clear();
+    contacts.clear();
+    original = null;
+    cancelRequest();
+  }
 
   void cancelRequest() {
     _generation++;
@@ -189,7 +255,7 @@ class SmartEntryController extends GetxController {
   }
 
   Future<void> reviewInput(String input, {required bool online}) async {
-    if (processing || transcribing || reviews.any((r) => r.saving)) {
+    if (expired || processing || transcribing || reviews.any((r) => r.saving)) {
       return;
     }
     final query = FinanceQuery.parse(input, previous: _previousQuestion);
@@ -265,7 +331,9 @@ class SmartEntryController extends GetxController {
 
   Future<void> loadAliases() async {
     try {
-      memory.aliases.addAll(await DatabaseHelper.instance.aliases(uid));
+      final loaded = await DatabaseHelper.instance.aliases(uid);
+      if (expired || disposed) return;
+      memory.aliases.addAll(loaded);
       refreshView();
     } catch (e) {
       failed(e);
@@ -282,24 +350,31 @@ class SmartEntryController extends GetxController {
   List<DebtModel> debts = [];
   List<GroupModel> groups = [];
   List<BorrowedItemModel> items = [];
-  bool debtsLoaded = false, groupsLoaded = false, itemsLoaded = false,
+  bool debtsLoaded = false,
+      groupsLoaded = false,
+      itemsLoaded = false,
       pendingLoaded = false;
   FinanceQuestion? _previousQuestion, activeQuestion;
 
   FinanceAnswer? get answer {
     final question = activeQuestion;
     if (question == null) return null;
-    return FinanceQuery.answer(question, now: DateTime.now(),
-        debts: debtsLoaded ? debts : null,
-        groups: groupsLoaded ? groups : null,
-        items: itemsLoaded ? items : null,
-        pendingCount: pendingLoaded ? payments.length : null,
-        aliases: memory.aliases);
+    return FinanceQuery.answer(
+      question,
+      now: DateTime.now(),
+      debts: debtsLoaded ? debts : null,
+      groups: groupsLoaded ? groups : null,
+      items: itemsLoaded ? items : null,
+      pendingCount: pendingLoaded ? payments.length : null,
+      aliases: memory.aliases,
+    );
   }
 
   void _showQuestion(FinanceQuestion query) {
     activeQuestion = query;
-    _previousQuestion = query.kind == FinanceQuestionKind.unsupported ? null : query;
+    _previousQuestion = query.kind == FinanceQuestionKind.unsupported
+        ? null
+        : query;
     memory.remember([]);
     refreshView();
   }
@@ -328,21 +403,46 @@ class SmartEntryController extends GetxController {
   void watchRecords() {
     final owner = uid;
     subscriptions.add(
-      Get.find<DebtController>().watchDebts().listen((v) {
-        debts = v;
-        debtsLoaded = true;
-        refreshView();
-      }, onError: (Object e) { debtsLoaded = false; failed(e); }),
+      FirebaseAuth.instance.authStateChanges().listen(
+        (u) => accountChanged(u?.uid),
+      ),
     );
     subscriptions.add(
-      db.watchBorrowedItems().listen((v) {
-        items = v;
-        itemsLoaded = true;
-        refreshView();
-      }, onError: (Object e) { itemsLoaded = false; failed(e); }),
+      Get.find<DebtController>().watchDebts().listen(
+        (v) {
+          debts = v;
+          debtsLoaded = true;
+          refreshView();
+        },
+        onError: (Object e) {
+          debtsLoaded = false;
+          failed(e);
+        },
+      ),
+    );
+    subscriptions.add(
+      db.watchBorrowedItems().listen(
+        (v) {
+          items = v;
+          itemsLoaded = true;
+          refreshView();
+        },
+        onError: (Object e) {
+          itemsLoaded = false;
+          failed(e);
+        },
+      ),
     );
     subscriptions.add(
       Get.find<FriendsController>().watchFriendships().listen((v) {
+        contacts.clear();
+        for (final f in v.where(
+          (f) => f.status == 'accepted' && f.includes(owner),
+        )) {
+          final id = f.otherUid(owner);
+          (contacts[f.displayNameFor(id).trim().toLowerCase()] ??= <String>{})
+              .add(id);
+        }
         friends
           ..clear()
           ..addAll(
@@ -354,11 +454,17 @@ class SmartEntryController extends GetxController {
       }, onError: failed),
     );
     subscriptions.add(
-      shared.watchGroups().listen((v) {
-        groups = v;
-        groupsLoaded = true;
-        refreshView();
-      }, onError: (Object e) { groupsLoaded = false; failed(e); }),
+      shared.watchGroups().listen(
+        (v) {
+          groups = v;
+          groupsLoaded = true;
+          refreshView();
+        },
+        onError: (Object e) {
+          groupsLoaded = false;
+          failed(e);
+        },
+      ),
     );
     subscriptions.add(
       DatabaseHelper.instance.pendingWriteChanges.listen((_) => loadPending()),
@@ -369,7 +475,10 @@ class SmartEntryController extends GetxController {
 
   Future<void> loadPending() async {
     try {
-      payments = await DatabaseHelper.instance.getPendingWrites(uid: uid);
+      final version = ++_pendingVersion;
+      final loaded = await DatabaseHelper.instance.getPendingWrites(uid: uid);
+      if (version != _pendingVersion || disposed || expired) return;
+      payments = loaded;
       pendingLoaded = true;
       refreshView();
     } catch (e) {
@@ -379,6 +488,7 @@ class SmartEntryController extends GetxController {
   }
 
   void parse(String input, {bool review = false}) {
+    if (expired) return;
     cancelRequest();
     for (final r in reviews) {
       r.listener?.cancel();
@@ -432,7 +542,15 @@ class SmartEntryController extends GetxController {
 
   Future<void> confirm(Review r) async {
     if (r.saving || r.saved || !reviews.contains(r)) return;
-    r.error = r.validate(debts, groups);
+    r.error = validate(r);
+    final ids = matches(r.d.person);
+    if (r.d.intent.loan || r.d.intent.item) {
+      r.contact = ids.length == 1
+          ? ids.single
+          : ids.contains(r.contact)
+          ? r.contact
+          : null;
+    }
     if (r.error != null) {
       refreshView();
       return;
@@ -456,6 +574,7 @@ class SmartEntryController extends GetxController {
     refreshView();
     try {
       await persist(r);
+      if (disposed || expired) return;
       r.saved = true;
       memory.remember([r.d], saved: true);
     } catch (e) {
@@ -488,6 +607,7 @@ class SmartEntryController extends GetxController {
         BorrowedItemModel(
           itemName: d.item.trim(),
           personName: d.person.trim(),
+          personContact: r.contact,
           direction: d.intent.direction,
           borrowedDate: d.date,
           expectedReturnDate: d.due,
@@ -502,6 +622,7 @@ class SmartEntryController extends GetxController {
         DebtModel(
           direction: d.intent.direction,
           personName: d.person.trim(),
+          personContact: r.contact,
           title: d.intent.label,
           totalAmount: d.minor! / 100,
           currency: d.currency,
@@ -529,7 +650,12 @@ class SmartEntryController extends GetxController {
         payer: r.paidBy!,
         participants: r.participants,
       );
-      await shared.addExpense(r.group!, expense, background: true, identity: r.identity);
+      await shared.addExpense(
+        r.group!,
+        expense,
+        background: true,
+        identity: r.identity,
+      );
     } else {
       throw StateError('Select a transaction type.');
     }
@@ -541,7 +667,9 @@ class SmartEntryController extends GetxController {
     cancelRequest();
     _cache.clear();
     original = null;
-    memory.previous = null;
+    memory.remember([]);
+    memory.aliases.clear();
+    _previousQuestion = activeQuestion = null;
     for (final s in subscriptions) {
       s.cancel();
     }

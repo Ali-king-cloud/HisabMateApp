@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:developer' as developer;
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform;
+
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, TargetPlatform;
 
 import '../services/smart_entry/voice_capture.dart';
 
@@ -334,6 +336,11 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
     init: c,
     global: false,
     builder: (_) {
+      if (c.expired) {
+        return const SafeArea(
+          child: ListTile(title: Text('Account changed. Reopen Smart Entry.')),
+        );
+      }
       final busy =
           c.processing || c.transcribing || c.reviews.any((r) => r.saving);
       final ready = c.reviews.isNotEmpty;
@@ -377,31 +384,66 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
                     title: Text(
                       '${w.entity.replaceAll('_', ' ')} · ${w.payload['personName'] ?? w.payload['title'] ?? w.payload['itemName'] ?? w.documentId}',
                     ),
-                    subtitle: Text(w.failure ?? (w.nextAttemptAt == null
-                      ? 'Waiting for sync' : 'Retry scheduled')),
-                    trailing: w.failure == null ? null : TextButton(
-                      onPressed: () async {
-                        if (w.uid != c.uid || FirebaseAuth.instance.currentUser?.uid != c.uid) return;
-                        final action = await showDialog<String>(context: context,
-                          builder: (dialogContext) => AlertDialog(
-                            title: const Text('Review queued operation'),
-                            content: const Text('Retry uses the original operation ID. Before discarding, verify whether the transaction was already recorded. Discard removes only the local queue entry.'),
-                            actions: [
-                              TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
-                              TextButton(onPressed: () => Navigator.pop(dialogContext, 'retry'), child: const Text('Retry')),
-                              TextButton(onPressed: () => Navigator.pop(dialogContext, 'discard'), child: const Text('Discard')),
-                            ],
-                          ));
-                        if (FirebaseAuth.instance.currentUser?.uid != c.uid) return;
-                        if (action == 'retry') {
-                          await DatabaseHelper.instance.retryPendingWrite(w.id, uid: c.uid);
-                          await c.db.syncPendingWrites();
-                        } else if (action == 'discard') {
-                          await DatabaseHelper.instance.removePendingWrite(w.id);
-                        }
-                      },
-                      child: const Text('Review'),
+                    subtitle: Text(
+                      w.failure ??
+                          (w.nextAttemptAt == null
+                              ? 'Waiting for sync'
+                              : 'Retry scheduled'),
                     ),
+                    trailing: w.failure == null
+                        ? null
+                        : TextButton(
+                            onPressed: () async {
+                              if (w.uid != c.uid ||
+                                  FirebaseAuth.instance.currentUser?.uid !=
+                                      c.uid) {
+                                return;
+                              }
+                              final action = await showDialog<String>(
+                                context: context,
+                                builder: (dialogContext) => AlertDialog(
+                                  title: const Text('Review queued operation'),
+                                  content: const Text(
+                                    'Retry uses the original operation ID. Before discarding, verify whether the transaction was already recorded. Discard removes only the local queue entry.',
+                                  ),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () =>
+                                          Navigator.pop(dialogContext),
+                                      child: const Text('Cancel'),
+                                    ),
+                                    TextButton(
+                                      onPressed: () =>
+                                          Navigator.pop(dialogContext, 'retry'),
+                                      child: const Text('Retry'),
+                                    ),
+                                    TextButton(
+                                      onPressed: () => Navigator.pop(
+                                        dialogContext,
+                                        'discard',
+                                      ),
+                                      child: const Text('Discard'),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (FirebaseAuth.instance.currentUser?.uid !=
+                                  c.uid) {
+                                return;
+                              }
+                              if (action == 'retry') {
+                                await DatabaseHelper.instance.retryPendingWrite(
+                                  w.id,
+                                  uid: c.uid,
+                                );
+                                await c.db.syncPendingWrites();
+                              } else if (action == 'discard') {
+                                await DatabaseHelper.instance
+                                    .removePendingWrite(w.id);
+                              }
+                            },
+                            child: const Text('Review'),
+                          ),
                   ),
                 if (!ready) ...[
                   gap,
@@ -417,12 +459,15 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
                   ),
                   if (!kIsWeb &&
                       defaultTargetPlatform == TargetPlatform.android &&
-                      networkConnected && !online)
+                      networkConnected &&
+                      !online)
                     CheckboxListTile(
                       value: allowAndroidOnline,
                       onChanged: busy || listening
                           ? null
-                          : (value) => setState(() => allowAndroidOnline = value == true),
+                          : (value) => setState(
+                              () => allowAndroidOnline = value == true,
+                            ),
                       title: const Text('Use Android online speech'),
                       subtitle: const Text(
                         'If the mic stops, enable this and tap again. Android may send audio to your speech provider.',
@@ -480,8 +525,11 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
                       alignment: Alignment.centerRight,
                       child: TextButton(
                         onPressed: () {
-                          if (c.transcribing || stopping) cancelVoice();
-                          else c.cancelRequest();
+                          if (c.transcribing || stopping) {
+                            cancelVoice();
+                          } else {
+                            c.cancelRequest();
+                          }
                         },
                         child: const Text('Cancel'),
                       ),
@@ -523,6 +571,21 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
                         ),
                       ),
                     ),
+                    if (input.text.isEmpty)
+                      Wrap(
+                        spacing: 6,
+                        children: [
+                          for (final example in [
+                            'Who owes me?',
+                            'My groups',
+                            'I lent Ahmed 500',
+                          ])
+                            ActionChip(
+                              label: Text(example),
+                              onPressed: () => fill(example),
+                            ),
+                        ],
+                      ),
                     if (c.original != null && c.original != input.text)
                       ExpansionTile(
                         title: const Text('Original transcript'),
@@ -548,8 +611,13 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(answer.title, style: const TextStyle(
-                            fontSize: 17, fontWeight: FontWeight.w700)),
+                          Text(
+                            answer.title,
+                            style: const TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                           const SizedBox(height: 8),
                           for (final line in answer.lines)
                             Padding(
@@ -557,8 +625,42 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
                               child: SelectableText(line),
                             ),
                           const SizedBox(height: 6),
-                          const Text('Based on loaded records, which may be cached. No changes made.',
-                            style: TextStyle(color: muted, fontSize: 12)),
+                          Wrap(
+                            spacing: 6,
+                            children: [
+                              for (final id in answer.choices)
+                                ActionChip(
+                                  label: Text(
+                                    id.isEmpty ? 'Unlinked records' : id,
+                                  ),
+                                  onPressed: () => c.chooseContact(id),
+                                ),
+                              if (answer.choices.isEmpty)
+                                for (final prompt in [
+                                  'Who owes me?',
+                                  'How much do I owe?',
+                                  'Due next 7 days',
+                                  'Pending sync',
+                                ])
+                                  ActionChip(
+                                    label: Text(prompt),
+                                    onPressed: () {
+                                      fill(prompt);
+                                      submit();
+                                    },
+                                  ),
+                            ],
+                          ),
+                          Text(
+                            c.pendingLoaded
+                                ? '${c.payments.length} pending locally'
+                                : 'Queue status unavailable',
+                            style: const TextStyle(color: muted),
+                          ),
+                          const Text(
+                            'Based on loaded records, which may be cached. No changes made.',
+                            style: TextStyle(color: muted, fontSize: 12),
+                          ),
                         ],
                       ),
                     ),
@@ -945,7 +1047,7 @@ class _ReviewState extends State<ReviewCard> {
   Widget build(BuildContext context) {
     final shared = d.intent == Intent.shared;
     final show = edit || d.question != null;
-    final problem = r.validate(c.debts, c.groups);
+    final problem = c.validate(r);
     final options = matchingDebts(d, c.debts);
     final summary = [
       if (d.person.isNotEmpty) d.person,
@@ -1107,6 +1209,18 @@ class _ReviewState extends State<ReviewCard> {
                     ],
                   ),
                 ],
+                if ((d.intent.loan || d.intent.item) &&
+                    c.matches(d.person).length > 1)
+                  Wrap(
+                    children: [
+                      for (final id in c.matches(d.person))
+                        ChoiceChip(
+                          label: Text(id),
+                          selected: r.contact == id,
+                          onSelected: (_) => change(() => r.contact = id),
+                        ),
+                    ],
+                  ),
                 if (d.intent.item)
                   field('Item', d.item, (s) => d.item = s)
                 else ...[
@@ -1237,11 +1351,15 @@ class _ReviewState extends State<ReviewCard> {
                 Text(r.error!, style: const TextStyle(color: red)),
               if (r.duplicateWarning && !r.saving)
                 TextButton(
-                  onPressed: problem == null ? () {
-                    r.identity?.allowDuplicate = true;
-                    c.confirm(r);
-                  } : null,
-                  child: const Text('Confirm a separate, identical transaction'),
+                  onPressed: problem == null
+                      ? () {
+                          r.identity?.allowDuplicate = true;
+                          c.confirm(r);
+                        }
+                      : null,
+                  child: const Text(
+                    'Confirm a separate, identical transaction',
+                  ),
                 ),
               TextButton(
                 onPressed: () => change(() => edit = !edit),

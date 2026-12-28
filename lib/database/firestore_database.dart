@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+
 import '../services/money.dart';
 
 import 'dart:async';
@@ -449,7 +450,11 @@ class FirestoreDatabase {
 
   /// Adds a debt, calculates its remaining amount, updates the dashboard
   /// summary totals, and logs an entry in the activity feed atomically.
-  Future<String> addDebt(DebtModel debt, {bool background = false, WriteIdentity? identity}) async {
+  Future<String> addDebt(
+    DebtModel debt, {
+    bool background = false,
+    WriteIdentity? identity,
+  }) async {
     final totalMinor = moneyMinor(debt.totalAmount);
     final paidMinor = moneyMinor(debt.paidAmount);
     final totalAmount = totalMinor / 100;
@@ -845,7 +850,8 @@ class FirestoreDatabase {
     required DateTime spentAt,
     WriteIdentity? identity,
   }) async {
-    if (minor <= 0 || minor > maxMoneyMinor ||
+    if (minor <= 0 ||
+        minor > maxMoneyMinor ||
         category.trim().isEmpty ||
         spentAt.isAfter(DateTime.now())) {
       throw ArgumentError('Invalid expense');
@@ -900,8 +906,11 @@ class FirestoreDatabase {
       entity: 'personal_expense',
       matchesPending: (_) => true,
       fromSnapshot: (doc) => {...doc.data(), 'activityId': doc.id},
-      fromPending: (write) => {...write.payload, 'activityId': write.documentId,
-        'status': 'Pending sync'},
+      fromPending: (write) => {
+        ...write.payload,
+        'activityId': write.documentId,
+        'status': 'Pending sync',
+      },
       idOf: (data) => data['activityId'] as String,
     ).map((rows) => rows.take(limit).toList());
   }
@@ -929,7 +938,10 @@ class FirestoreDatabase {
     if (unreadOnly) {
       query = query.where('isRead', isEqualTo: false);
     }
-    return query.orderBy('createdAt', descending: true).limit(limit).snapshots();
+    return query
+        .orderBy('createdAt', descending: true)
+        .limit(limit)
+        .snapshots();
   }
 
   Future<void> markNotificationRead(String notificationId) {
@@ -1169,11 +1181,15 @@ class FirestoreDatabase {
   Future<void> syncPendingWrites() {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return Future<void>.value();
-    return _outbox.run(uid, () => _outbox.drain(
-      uid: uid, helper: DatabaseHelper.instance,
-      isOwner: () => FirebaseAuth.instance.currentUser?.uid == uid,
-      apply: _syncPendingWrite,
-    ));
+    return _outbox.run(
+      uid,
+      () => _outbox.drain(
+        uid: uid,
+        helper: DatabaseHelper.instance,
+        isOwner: () => FirebaseAuth.instance.currentUser?.uid == uid,
+        apply: _syncPendingWrite,
+      ),
+    );
   }
 
   Future<bool> isPendingWrite(String operationId) {
@@ -1197,8 +1213,9 @@ class FirestoreDatabase {
   Future<void> queueRepayment(
     DebtModel debt,
     int minor,
-    DateTime paidAt, {WriteIdentity? identity}
-  ) async {
+    DateTime paidAt, {
+    WriteIdentity? identity,
+  }) async {
     final uid = requiredUid;
     if (minor <= 0 ||
         minor >
@@ -1226,7 +1243,10 @@ class FirestoreDatabase {
     _syncInBackground(uid);
   }
 
-  Future<String> queueItem(BorrowedItemModel item, {WriteIdentity? identity}) async {
+  Future<String> queueItem(
+    BorrowedItemModel item, {
+    WriteIdentity? identity,
+  }) async {
     final uid = requiredUid;
     final id = userRef(uid).collection('borrowed_items').doc(identity?.id).id;
     await DatabaseHelper.instance.enqueueWrite(
@@ -1297,9 +1317,14 @@ class FirestoreDatabase {
       }
       final total = totalMinor / 100;
       final remaining = (totalMinor - paidMinor) / 100;
-      data.addAll({'totalAmount': total, 'paidAmount': paidMinor / 100,
-        'remainingAmount': remaining, 'totalAmountMinor': totalMinor,
-        'paidAmountMinor': paidMinor, 'remainingAmountMinor': totalMinor - paidMinor});
+      data.addAll({
+        'totalAmount': total,
+        'paidAmount': paidMinor / 100,
+        'remainingAmount': remaining,
+        'totalAmountMinor': totalMinor,
+        'paidAmountMinor': paidMinor,
+        'remainingAmountMinor': totalMinor - paidMinor,
+      });
       final isLent = data['direction'] == 'lent';
 
       await _firestore.runTransaction((transaction) async {
@@ -1367,12 +1392,19 @@ class FirestoreDatabase {
         final totalMinor = moneyMinor(data['amount'] as num);
         final participants = (data['participants'] as List).cast<Map>();
         final participantKeys = participants.map((p) => p['memberId']).toList();
-        if (totalMinor <= 0 || participants.isEmpty ||
+        if (totalMinor <= 0 ||
+            participants.isEmpty ||
             participantKeys.any((id) => id is! String || id.isEmpty) ||
             participantKeys.toSet().length != participantKeys.length ||
             data['payerMemberId'] is! String ||
-            participants.any((p) => p['share'] is! num || moneyMinor(p['share'] as num) < 0) ||
-            participants.fold<int>(0, (sum, p) => sum + moneyMinor(p['share'] as num)) != totalMinor) {
+            participants.any(
+              (p) => p['share'] is! num || moneyMinor(p['share'] as num) < 0,
+            ) ||
+            participants.fold<int>(
+                  0,
+                  (subtotal, p) => subtotal + moneyMinor(p['share'] as num),
+                ) !=
+                totalMinor) {
           throw StateError('Invalid expense split. Review this expense.');
         }
         data['amountMinor'] = totalMinor;
@@ -1381,17 +1413,19 @@ class FirestoreDatabase {
         final participantIds = <String>{
           ...(data['participantMemberIds'] as List).whereType<String>(),
           write.uid,
-          if (data['payerMemberId'] is String)
-            data['payerMemberId'] as String,
+          if (data['payerMemberId'] is String) data['payerMemberId'] as String,
         };
-        final memberSnapshots = <String, DocumentSnapshot<Map<String, dynamic>>>{};
+        final memberSnapshots =
+            <String, DocumentSnapshot<Map<String, dynamic>>>{};
         for (final memberId in participantIds) {
           final memberRef = groupRef.collection('members').doc(memberId);
           memberSnapshots[memberId] = await transaction.get(memberRef);
         }
 
         if (memberSnapshots.values.any((member) => !member.exists)) {
-          throw StateError('A group member is no longer available. Review this expense.');
+          throw StateError(
+            'A group member is no longer available. Review this expense.',
+          );
         }
         final now = FieldValue.serverTimestamp();
         transaction.set(expenseRef, <String, dynamic>{
@@ -1440,7 +1474,8 @@ class FirestoreDatabase {
             'notificationId': notificationRef.id,
             'type': 'shared_expense',
             'title': 'New shared expense',
-            'body': '$senderName added '
+            'body':
+                '$senderName added '
                 '"$expenseTitle" in $groupName.$amountText',
             'groupId': groupId,
             'expenseId': write.documentId,
@@ -1547,18 +1582,23 @@ class FirestoreDatabase {
           }
           final pendingValues = <T>[];
           for (final write in pendingWrites) {
-            if (write.failure == null && write.entity == entity && matchesPending(write)) {
+            if (write.failure == null &&
+                write.entity == entity &&
+                matchesPending(write)) {
               if (!values.containsKey(write.documentId)) {
                 pendingValues.add(fromPending(write));
               }
             }
           }
-          if (!isCancelled && generation == emission &&
+          if (!isCancelled &&
+              generation == emission &&
               (latestSnapshot != null || pendingValues.isNotEmpty)) {
             controller.add(<T>[...pendingValues.reversed, ...values.values]);
           }
         } catch (error, stackTrace) {
-          if (!isCancelled && generation == emission) controller.addError(error, stackTrace);
+          if (!isCancelled && generation == emission) {
+            controller.addError(error, stackTrace);
+          }
         }
       }
 
