@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../controllers/debt_controller.dart';
 import '../models/debt_model.dart';
+import '../services/money.dart';
 
 /// Tracks money lent ("Udhaar Diya") and borrowed ("Udhaar Liya"),
 /// including full and partial installment repayments ("Qiston Mein Wapsi").
@@ -878,20 +879,6 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                 }
 
                 final allDocs = snapshot.data ?? <DebtModel>[];
-                double totalToReceive = 0;
-                double totalToPay = 0;
-
-                for (final debt in allDocs) {
-                  final remaining = debt.remainingAmount ?? 0.0;
-                  if (remaining > 0) {
-                    if (debt.direction == 'lent') {
-                      totalToReceive += remaining;
-                    } else {
-                      totalToPay += remaining;
-                    }
-                  }
-                }
-
                 final filteredDocs = allDocs.where((debt) {
                   final status = _effectiveStatus(debt);
                   final matchesFilter = switch (_selectedFilter) {
@@ -920,7 +907,7 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                           Expanded(
                             child: _summaryPill(
                               title: 'To Receive',
-                              amount: _formatAmount(totalToReceive),
+                              amount: outstandingLabel(allDocs, 'lent'),
                               color: green,
                               icon: Icons.arrow_upward_rounded,
                             ),
@@ -929,7 +916,7 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                           Expanded(
                             child: _summaryPill(
                               title: 'To Pay',
-                              amount: _formatAmount(totalToPay),
+                              amount: outstandingLabel(allDocs, 'borrowed'),
                               color: red,
                               icon: Icons.arrow_downward_rounded,
                             ),
@@ -1069,8 +1056,6 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                 ),
                 Text(
                   amount,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 14,

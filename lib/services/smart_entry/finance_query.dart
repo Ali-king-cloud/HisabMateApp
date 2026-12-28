@@ -1,0 +1,176 @@
+import '../../models/borrowed_item_model.dart';
+import '../../models/debt_model.dart';
+import '../../models/group_model.dart';
+import '../money.dart';
+
+enum FinanceQuestionKind { owedToMe, iOwe, overdue, dueSoon, items, groups, sync, unsupported }
+
+class FinanceQuestion {
+  const FinanceQuestion(this.kind, {this.person, this.itemDirection});
+  final FinanceQuestionKind kind;
+  final String? person;
+  final String? itemDirection;
+}
+
+class FinanceAnswer {
+  const FinanceAnswer(this.title, this.lines);
+  final String title;
+  final List<String> lines;
+}
+
+/// Strict, offline read-only intents. A question never becomes a write draft.
+/// Unknown questions are not passed to the transaction classifier.
+class FinanceQuery {
+  static String _clean(String text) => text.trim().toLowerCase()
+      .replaceAll(RegExp(r'[?؟.!]+$'), '')
+      .replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  static FinanceQuestion? parse(String raw, {FinanceQuestion? previous}) {
+    final s = _clean(raw);
+    final hasQuestion = raw.contains('?') || raw.contains('؟');
+    const name = r"([a-zà-ÿء-ی][a-zà-ÿء-ی .'-]{0,59})";
+    if (s == 'mujhe kitne paise dene hain' || s == 'mujhe kitne pese dene hain') {
+      return const FinanceQuestion(FinanceQuestionKind.iOwe);
+    }
+    final rules = <FinanceQuestionKind, List<String>>{
+      FinanceQuestionKind.owedToMe: [
+        r'who owes me', r'how much (?:am i owed|do people owe me)',
+        r'(?:mujhe|mere) kitne (?:paise|pese) (?:milne|lene) hain',
+        r'kis ne mujhe paise dene hain', r'مجھے کس نے پیسے دینے ہیں', r'مجھے کتنے پیسے لینے ہیں',
+        'how much does $name owe me',
+        '$name ne (?:mujhe )?kitne (?:paise|pese) dene hain',
+      ],
+      FinanceQuestionKind.iOwe: [
+        r'who do i owe', r'how much do i owe',
+        r'mujhe kitne (?:paise|pese) dene hain',
+        r'mera kitna udhar hai', r'مجھے کتنے پیسے دینے ہیں',
+        'how much do i owe $name',
+        'mujhe $name ko kitne (?:paise|pese) dene hain',
+      ],
+      FinanceQuestionKind.overdue: [r'(?:show )?(?:my )?overdue (?:debts|loans)', r'what is overdue', r'کون سے قرض واجب الادا ہیں'],
+      FinanceQuestionKind.dueSoon: [r'(?:show )?(?:my )?(?:debts )?due (?:in the )?next 7 days', r'what is due (?:in the )?next 7 days'],
+      FinanceQuestionKind.items: [r'(?:show |list )?(?:my )?(?:borrowed and lent |borrowed |lent )?items', r'what items are outstanding'],
+      FinanceQuestionKind.groups: [r'(?:show |list )?(?:my )?groups', r'group (?:overview|expenses)'],
+      FinanceQuestionKind.sync: [r'(?:show )?(?:my )?pending (?:sync|writes|transactions)', r'what is pending sync'],
+    };
+    for (final entry in rules.entries) {
+      for (final pattern in entry.value) {
+        final match = RegExp('^$pattern\$', unicode: true).firstMatch(s);
+        if (match != null) {
+          if (entry.key == FinanceQuestionKind.items) {
+            return FinanceQuestion(entry.key, itemDirection:
+                s.contains('borrowed and lent') ? null :
+                s.contains('borrowed items') ? 'borrowed' :
+                s.contains('lent items') ? 'lent' : null);
+          }
+          return FinanceQuestion(entry.key, person: match.groupCount == 0 ? null : match[1]);
+        }
+      }
+    }
+    final follow = RegExp('^what about $name\$', unicode: true).firstMatch(s);
+    if (follow != null && (previous?.kind == FinanceQuestionKind.owedToMe ||
+        previous?.kind == FinanceQuestionKind.iOwe)) {
+      return FinanceQuestion(previous!.kind, person: follow[1]);
+    }
+    if (hasQuestion || RegExp(r'^(?:کیا|کتنے|کتنا|کون|کس|کیسے)(?: |$)').hasMatch(s) || RegExp(r'^(?:who|what|how|when|where|why|which|can|could|should|do|does|did|is|are|kitna|kitne|kitni|kya|kaun|kis)\b').hasMatch(s)) {
+      return const FinanceQuestion(FinanceQuestionKind.unsupported);
+    }
+    return null;
+  }
+
+  static FinanceAnswer answer(FinanceQuestion question, {
+    required DateTime now,
+    List<DebtModel>? debts,
+    List<BorrowedItemModel>? items,
+    List<GroupModel>? groups,
+    int? pendingCount,
+    Map<String, String> aliases = const {},
+  }) {
+    const unavailable = ['Records are loading or unavailable. Try again after synchronization.'];
+    switch (question.kind) {
+      case FinanceQuestionKind.unsupported:
+        return const FinanceAnswer('Try a supported question', [
+          'Who owes me? • How much do I owe? • Overdue debts • Due next 7 days',
+          'Show items • My groups • Pending sync',
+          'Describe completed transactions separately.',
+        ]);
+      case FinanceQuestionKind.sync:
+        return FinanceAnswer('Pending synchronization', pendingCount == null
+            ? unavailable : ['$pendingCount operation(s) in the local queue.']);
+      case FinanceQuestionKind.items:
+        if (items == null) return const FinanceAnswer('Outstanding items', unavailable);
+        final active = items.where((i) => i.status != 'returned' && i.returnedDate == null && (question.itemDirection == null || i.direction == question.itemDirection)).toList();
+        return FinanceAnswer('Outstanding ${question.itemDirection ?? 'borrowed and lent'} items', active.isEmpty
+            ? ['No outstanding items in the loaded records.']
+            : active.map((i) => '${i.itemName} × ${i.quantity} — ${i.direction == 'lent' ? 'lent to' : 'borrowed from'} ${i.personName}').toList());
+      case FinanceQuestionKind.groups:
+        if (groups == null) return const FinanceAnswer('Group overview', unavailable);
+        try {
+          return FinanceAnswer('Group overview (total group spending)', groups.isEmpty
+              ? ['No groups in the loaded records.']
+              : groups.map((g) => '${g.name} — ${g.currency} ${_amount(moneyMinor(g.totalExpensesAmount))} • ${g.expensesCount} expenses').toList());
+        } on ArgumentError {
+          return const FinanceAnswer('Group overview', ['Some group totals need review. Open Groups to check them.']);
+        }
+      default:
+        return _debts(question, now, debts, aliases, pendingCount);
+    }
+  }
+
+  static FinanceAnswer _debts(FinanceQuestion question, DateTime now,
+      List<DebtModel>? debts, Map<String, String> aliases, int? pendingCount) {
+    final kind = question.kind;
+    final person = question.person == null ? null : _clean(aliases[question.person] ?? question.person!);
+    final title = switch (kind) {
+      FinanceQuestionKind.owedToMe => 'Money owed to you',
+      FinanceQuestionKind.iOwe => 'Money you owe',
+      FinanceQuestionKind.overdue => 'Overdue debts (both directions)',
+      _ => 'Debts due in the next 7 days (both directions)',
+    };
+    if (debts == null) return FinanceAnswer(title, ['Debt records are loading or unavailable.']);
+    final today = DateTime(now.year, now.month, now.day);
+    final end = DateTime(now.year, now.month, now.day + 7);
+    final selected = debts.where((d) {
+      if (person != null && _clean(d.personName) != person) return false;
+      if (d.status == 'paid') return false;
+      if (kind == FinanceQuestionKind.owedToMe) return d.direction == 'lent';
+      if (kind == FinanceQuestionKind.iOwe) return d.direction == 'borrowed';
+      final due = d.dueDate?.toLocal();
+      if (due == null) return false;
+      final date = DateTime(due.year, due.month, due.day);
+      return kind == FinanceQuestionKind.overdue
+          ? date.isBefore(today) : !date.isBefore(today) && date.isBefore(end);
+    });
+    try {
+      final totals = <String, int>{};
+      final lines = <String>[];
+      for (final d in selected) {
+        final amount = moneyMinor(d.remainingAmount ?? d.totalAmount - d.paidAmount);
+        if (amount < 0) throw ArgumentError('Negative balance');
+        if (amount == 0) continue;
+        final currency = d.currency.trim().toUpperCase();
+        if (!RegExp(r'^[A-Z]{3}$').hasMatch(currency)) throw ArgumentError('Invalid currency');
+        if (d.direction != 'lent' && d.direction != 'borrowed') throw ArgumentError('Invalid direction');
+        final direction = d.direction == 'lent' ? 'Receivable' : 'Payable';
+        final key = '$direction • $currency';
+        totals[key] = (totals[key] ?? 0) + amount;
+        final due = d.dueDate?.toLocal();
+        final date = due == null ? '' : ' • due ${due.year}-${due.month.toString().padLeft(2, '0')}-${due.day.toString().padLeft(2, '0')}';
+        lines.add('${d.personName} — $currency ${_amount(amount)} • $direction$date${d.isPendingSync ? ' • pending sync' : ''}');
+      }
+      final keys = totals.keys.toList()..sort();
+      return FinanceAnswer(person == null ? title : '$title — $person', [
+        if (lines.isEmpty) 'No matching outstanding debts in the loaded records.',
+        for (final key in keys) '$key ${_amount(totals[key]!)}',
+        ...lines.take(30),
+        if (lines.length > 30) 'Showing first 30 of ${lines.length} matching debts.',
+        if (pendingCount == null || pendingCount > 0)
+          'Pending operations may not yet be reflected in these balances.',
+      ]);
+    } on ArgumentError {
+      return FinanceAnswer(title, ['Some matching balances need review. Open Debt Tracking to check them.']);
+    }
+  }
+
+  static String _amount(int minor) => '${minor ~/ 100}.${(minor % 100).toString().padLeft(2, '0')}';
+}

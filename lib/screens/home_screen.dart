@@ -6,6 +6,9 @@ import 'package:material_ui/material_ui.dart';
 import '../controllers/auth_controller.dart';
 import '../controllers/dashboard_controller.dart';
 import '../models/user_profile_model.dart';
+import '../models/debt_model.dart';
+import '../services/money.dart';
+import '../controllers/debt_controller.dart';
 import '../widgets/activity_card.dart';
 import '../widgets/summary_card.dart';
 import 'borrowed_items_screen.dart';
@@ -59,6 +62,8 @@ class HomeScreen extends StatelessWidget {
         return green;
       case 'overdue':
         return red;
+      case 'pending sync':
+        return const Color(0xFFF39A22);
       case 'partial':
       case 'active':
         return const Color(0xFF4846B9);
@@ -79,8 +84,6 @@ class HomeScreen extends StatelessWidget {
       builder: (context, profileSnapshot) {
         final profile = profileSnapshot.data;
         final currency = profile?.defaultCurrency ?? 'PKR';
-        final toReceive = profile?.summary?.toReceive ?? 0;
-        final toPay = profile?.summary?.toPay ?? 0;
         final greetingName = _resolveGreetingName(user, profile);
 
         return Scaffold(
@@ -253,51 +256,60 @@ class HomeScreen extends StatelessWidget {
 
                 const SizedBox(height: 16),
                 // Summary Cards
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: SummaryCard(
-                          title: 'To Receive',
-                          amount: _formatAmount(toReceive, currency: currency),
-                          label: 'Receivable',
-                          color: green,
-                          icon: Icons.arrow_upward,
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => const DebtTrackingScreen(
-                                  initialFilter: 'lent',
-                                ),
-                              ),
-                            );
-                          },
-                        ),
+                StreamBuilder<List<DebtModel>>(
+                  stream: user == null ? null : Get.find<DebtController>().watchDebts(),
+                  builder: (context, snapshot) {
+                    if (snapshot.hasError || !snapshot.hasData) {
+                      return const Center(child: Text('Balances unavailable or loading'));
+                    }
+                    final debts = snapshot.data!;
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: SummaryCard(
+                              title: 'To Receive',
+                              amount: outstandingLabel(debts, 'lent', defaultCurrency: currency),
+                              label: 'Receivable',
+                              color: green,
+                              icon: Icons.arrow_upward,
+                              onTap: () {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) => const DebtTrackingScreen(
+                                      initialFilter: 'lent',
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: SummaryCard(
+                              title: 'To Pay',
+                              amount: outstandingLabel(debts, 'borrowed', defaultCurrency: currency),
+                              label: 'Payable',
+                              color: red,
+                              icon: Icons.arrow_downward,
+                              onTap: () {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) => const DebtTrackingScreen(
+                                      initialFilter: 'borrowed',
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: SummaryCard(
-                          title: 'To Pay',
-                          amount: _formatAmount(toPay, currency: currency),
-                          label: 'Payable',
-                          color: red,
-                          icon: Icons.arrow_downward,
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => const DebtTrackingScreen(
-                                  initialFilter: 'borrowed',
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
 
                 const SizedBox(height: 16),
@@ -395,8 +407,8 @@ class HomeScreen extends StatelessWidget {
                 // Activity List
                 user == null
                     ? _emptyActivityState()
-                    : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                        stream: dashboardController.watchActivities(),
+                    : StreamBuilder<List<Map<String, dynamic>>>(
+                        stream: dashboardController.watchActivityRows(),
                         builder: (context, activitySnapshot) {
                           if (activitySnapshot.connectionState ==
                               ConnectionState.waiting) {
@@ -414,7 +426,7 @@ class HomeScreen extends StatelessWidget {
                             );
                           }
 
-                          final docs = activitySnapshot.data?.docs ?? [];
+                          final docs = activitySnapshot.data ?? [];
                           if (docs.isEmpty) {
                             return _emptyActivityState();
                           }
@@ -425,7 +437,7 @@ class HomeScreen extends StatelessWidget {
                             padding: const EdgeInsets.symmetric(horizontal: 16),
                             itemCount: docs.length,
                             itemBuilder: (context, index) {
-                              final data = docs[index].data();
+                              final data = docs[index];
                               final title = data['title']?.toString() ?? '';
                               final subtitle =
                                   data['subtitle']?.toString() ?? '';

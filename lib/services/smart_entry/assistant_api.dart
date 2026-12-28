@@ -27,16 +27,18 @@ class FirebaseAssistant implements AssistantApi {
     String method,
     Object body, {
     String? language,
+    bool preflight = false,
   }) async {
-    cancel();
-    final client = _active = http.Client();
+    if (!preflight) cancel();
+    final client = http.Client();
+    if (!preflight) _active = client;
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null || user.uid != owner) {
         throw StateError('Account changed');
       }
       final token = await user.getIdToken().timeout(const Duration(seconds: 6));
-      if (token == null || client != _active) {
+      if (token == null || (!preflight && client != _active)) {
         throw StateError('Cancelled');
       }
       final project = Firebase.app().options.projectId;
@@ -59,11 +61,11 @@ class FirebaseAssistant implements AssistantApi {
       final response = await client
           .send(req)
           .then(http.Response.fromStream)
-          .timeout(const Duration(seconds: 24));
+          .timeout(Duration(seconds: preflight ? 5 : 24));
       if (response.statusCode != 200) {
         throw StateError('Assistant unavailable (HTTP ${response.statusCode})');
       }
-      if (client != _active ||
+      if ((!preflight && client != _active) ||
           FirebaseAuth.instance.currentUser?.uid != owner ||
           response.bodyBytes.length > 32000) {
         throw StateError('Assistant unavailable');
@@ -104,7 +106,7 @@ class FirebaseAssistant implements AssistantApi {
       return cached.value;
     }
     final available =
-        (await _request('assistantStatus', {'check': true}))['voice'] == true;
+        (await _request('assistantStatus', {'check': true}, preflight: true))['voice'] == true;
     _voiceAvailabilityCache[owner] = MapEntry(now, available);
     return available;
   }

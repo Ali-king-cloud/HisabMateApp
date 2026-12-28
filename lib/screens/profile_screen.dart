@@ -5,6 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import '../controllers/auth_controller.dart';
 import '../controllers/dashboard_controller.dart';
 import '../models/user_profile_model.dart';
+import '../models/debt_model.dart';
+import '../controllers/debt_controller.dart';
+import '../services/money.dart';
 
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key});
@@ -32,18 +35,6 @@ class ProfileScreen extends StatelessWidget {
         .where((part) => part.isNotEmpty);
     final initials = parts.take(2).map((part) => part[0].toUpperCase()).join();
     return initials.isEmpty ? 'HM' : initials;
-  }
-
-  String _formatAmount(num amount, String currency) {
-    final value = amount == amount.toInt()
-        ? amount.toInt().toString()
-        : amount.toStringAsFixed(2);
-    final parts = value.split('.');
-    final whole = parts.first.replaceAllMapped(
-      RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
-      (match) => '${match[1]},',
-    );
-    return '$currency $whole${parts.length > 1 ? '.${parts[1]}' : ''}';
   }
 
   String _memberSince(DateTime? date) {
@@ -103,7 +94,6 @@ class ProfileScreen extends StatelessWidget {
             final email = profile?.email ?? user.email ?? 'No email added';
             final phone = profile?.phoneNumber ?? user.phoneNumber;
             final currency = profile?.defaultCurrency ?? 'PKR';
-            final summary = profile?.summary;
             final memberDate = profile?.createdAt ?? user.metadata.creationTime;
             final canResetPassword =
                 user.email != null &&
@@ -137,32 +127,35 @@ class ProfileScreen extends StatelessWidget {
                       subtitle: 'A quick snapshot of your active balances',
                     ),
                     const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _BalanceCard(
-                            label: 'TO RECEIVE',
-                            amount: _formatAmount(
-                              summary?.toReceive ?? 0,
-                              currency,
+                    StreamBuilder<List<DebtModel>>(
+                      stream: Get.find<DebtController>().watchDebts(),
+                      builder: (context, snapshot) {
+                        if (snapshot.hasError || !snapshot.hasData) {
+                          return const Text('Balances unavailable or loading');
+                        }
+                        final debts = snapshot.data!;
+                        return Row(
+                          children: [
+                            Expanded(
+                              child: _BalanceCard(
+                                label: 'TO RECEIVE',
+                                amount: outstandingLabel(debts, 'lent', defaultCurrency: currency),
+                                icon: Icons.south_west_rounded,
+                                color: green,
+                              ),
                             ),
-                            icon: Icons.south_west_rounded,
-                            color: green,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _BalanceCard(
-                            label: 'TO PAY',
-                            amount: _formatAmount(
-                              summary?.toPay ?? 0,
-                              currency,
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: _BalanceCard(
+                                label: 'TO PAY',
+                                amount: outstandingLabel(debts, 'borrowed', defaultCurrency: currency),
+                                icon: Icons.north_east_rounded,
+                                color: const Color(0xFFE36A58),
+                              ),
                             ),
-                            icon: Icons.north_east_rounded,
-                            color: const Color(0xFFE36A58),
-                          ),
-                        ),
-                      ],
+                          ],
+                        );
+                      },
                     ),
                     const SizedBox(height: 24),
                     const _SectionTitle(

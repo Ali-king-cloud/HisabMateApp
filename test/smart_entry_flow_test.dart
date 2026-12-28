@@ -61,6 +61,18 @@ class TestSpeechOrchestrator extends SpeechOrchestrator {
   }
 }
 
+class DelayedVoiceController extends TestController {
+  final preflight = Completer<bool>();
+  @override
+  Future<bool> cloudVoiceAvailable() => preflight.future;
+}
+class FlappingSpeechOrchestrator extends TestSpeechOrchestrator {
+  FlappingSpeechOrchestrator() : super(connected: true);
+  final changes = StreamController<bool>.broadcast();
+  @override
+  Stream<bool> get networkChanges => changes.stream;
+}
+
 void main() {
   final debt = DebtModel(
     debtId: 'a',
@@ -235,6 +247,28 @@ void main() {
     await t.tap(find.byIcon(mui.Icons.mic_rounded));
     await t.pumpAndSettle();
     expect(orchestrator.usedOnline, isTrue);
+  });
+  testWidgets('stale cloud preflight cannot overwrite offline state', (t) async {
+    final c = DelayedVoiceController();
+    final orchestrator = FlappingSpeechOrchestrator();
+    addTearDown(orchestrator.changes.close);
+    await t.pumpWidget(GetMaterialApp(
+      localizationsDelegates: const [mui.DefaultMaterialLocalizations.delegate],
+      builder: (context, child) => mui.Theme(
+        data: mui.ThemeData(primarySwatch: mui.Colors.green),
+        child: mui.ScaffoldMessenger(child: child!)),
+      home: mui.Scaffold(body: SmartEntrySheet(controller:c,orchestrator:orchestrator)),
+    ));
+    await t.pump();
+    orchestrator.changes.add(false);
+    await t.pump();
+    c.preflight.complete(true);
+    await t.pumpAndSettle();
+    expect(find.text('Offline · device speech if supported'),findsOneWidget);
+    expect(find.text('Online · Groq voice ready'),findsNothing);
+    await t.tap(find.byIcon(mui.Icons.mic_rounded));
+    await t.pumpAndSettle();
+    expect(orchestrator.deviceSpeechStarts,1);
   });
   testWidgets(
     'Home keeps AI Assistant immediately above the existing add action',

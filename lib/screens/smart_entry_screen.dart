@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, Tar
 import '../services/smart_entry/voice_capture.dart';
 
 import 'package:get/get.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart' hide Intent;
 
 import '../controllers/smart_entry_controller.dart';
@@ -60,6 +61,8 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
   final speech = SpeechService.instance;
   late final SpeechOrchestrator orchestrator;
   String before = '';
+  int _connectionEpoch = 0;
+  int _voiceEpoch = 0;
   bool networkConnected = false;
   bool allowAndroidOnline = false;
   bool online = false,
@@ -73,10 +76,11 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
   bool get listening => capture != null || speech.active;
 
   Future<void> checkConnection() async {
+    final epoch = ++_connectionEpoch;
     try {
       final connected = await orchestrator.networkConnected();
       final voiceReady = connected && await c.cloudVoiceAvailable();
-      if (!mounted) return;
+      if (!mounted || epoch != _connectionEpoch) return;
       setState(() {
         networkConnected = connected;
         online = voiceReady;
@@ -84,7 +88,7 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
         connectionFailed = false;
       });
     } catch (error, stackTrace) {
-      if (!mounted) return;
+      if (!mounted || epoch != _connectionEpoch) return;
       setState(() {
         networkConnected = false;
         online = false;
@@ -189,22 +193,28 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
       return;
     }
     stopping = true;
+    final epoch = ++_voiceEpoch;
     try {
       final pcm = await device.finish();
-      if (!mounted || device != capture) {
+      if (!mounted || device != capture || epoch != _voiceEpoch) {
+        pcm.fillRange(0, pcm.length, 0);
         return;
       }
       setState(() => capture = null);
       await device.dispose();
+      if (!mounted || epoch != _voiceEpoch) {
+        pcm.fillRange(0, pcm.length, 0);
+        return;
+      }
       final text = await c.transcribe(pcm, 'auto');
-      if (text != null && mounted) {
+      if (text != null && mounted && epoch == _voiceEpoch) {
         fill(text);
-      } else if (mounted) {
+      } else if (mounted && epoch == _voiceEpoch && c.transcriptionFailed) {
         recordingError = 'Cloud speech is unavailable. Switched to device speech; please say it again.';
         startDeviceSpeech();
       }
     } catch (_) {
-      if (mounted) {
+      if (mounted && epoch == _voiceEpoch) {
         setState(
           () => recordingError = 'No recording received. Try again or type.',
         );
@@ -220,6 +230,8 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
   }
 
   void cancelVoice() {
+    _voiceEpoch++;
+    c.cancelRequest();
     if (capture != null) {
       unawaited(capture!.dispose());
       setState(() => capture = null);
@@ -245,6 +257,7 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
           setState(() => connectionKnown = false);
           unawaited(checkConnection());
         } else {
+          _connectionEpoch++;
           setState(() {
             networkConnected = false;
             online = false;
@@ -255,6 +268,7 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
       },
       onError: (Object error, StackTrace stackTrace) {
         if (!mounted) return;
+        _connectionEpoch++;
         setState(() {
           networkConnected = false;
           online = false;
@@ -275,7 +289,7 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused &&
-        (capture != null || speech.active)) {
+        (capture != null || speech.active || c.transcribing || stopping)) {
       cancelVoice();
     }
   }
@@ -286,6 +300,8 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _connectionEpoch++;
+    _voiceEpoch++;
     WidgetsBinding.instance.removeObserver(this);
     speech.removeListener(changed);
     networkSubscription?.cancel();
@@ -359,20 +375,33 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(
-                      '${w.payload['personName']} · ${w.payload['currency']} ${money(w.payload['minor'] as int)}',
+                      '${w.entity.replaceAll('_', ' ')} · ${w.payload['personName'] ?? w.payload['title'] ?? w.payload['itemName'] ?? w.documentId}',
                     ),
-                    subtitle: Text(w.failure ?? 'Repayment waiting for sync'),
-                    trailing: w.failure == null
-                        ? null
-                        : TextButton(
-                            onPressed: () async {
-                              if (w.uid == c.uid) {
-                                await DatabaseHelper.instance
-                                    .removePendingWrite(w.id);
-                              }
-                            },
-                            child: const Text('Dismiss'),
-                          ),
+                    subtitle: Text(w.failure ?? (w.nextAttemptAt == null
+                      ? 'Waiting for sync' : 'Retry scheduled')),
+                    trailing: w.failure == null ? null : TextButton(
+                      onPressed: () async {
+                        if (w.uid != c.uid || FirebaseAuth.instance.currentUser?.uid != c.uid) return;
+                        final action = await showDialog<String>(context: context,
+                          builder: (dialogContext) => AlertDialog(
+                            title: const Text('Review queued operation'),
+                            content: const Text('Retry uses the original operation ID. Before discarding, verify whether the transaction was already recorded. Discard removes only the local queue entry.'),
+                            actions: [
+                              TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+                              TextButton(onPressed: () => Navigator.pop(dialogContext, 'retry'), child: const Text('Retry')),
+                              TextButton(onPressed: () => Navigator.pop(dialogContext, 'discard'), child: const Text('Discard')),
+                            ],
+                          ));
+                        if (FirebaseAuth.instance.currentUser?.uid != c.uid) return;
+                        if (action == 'retry') {
+                          await DatabaseHelper.instance.retryPendingWrite(w.id, uid: c.uid);
+                          await c.db.syncPendingWrites();
+                        } else if (action == 'discard') {
+                          await DatabaseHelper.instance.removePendingWrite(w.id);
+                        }
+                      },
+                      child: const Text('Review'),
+                    ),
                   ),
                 if (!ready) ...[
                   gap,
@@ -450,7 +479,10 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
                     Align(
                       alignment: Alignment.centerRight,
                       child: TextButton(
-                        onPressed: c.cancelRequest,
+                        onPressed: () {
+                          if (c.transcribing || stopping) cancelVoice();
+                          else c.cancelRequest();
+                        },
                         child: const Text('Cancel'),
                       ),
                     ),
@@ -467,7 +499,7 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
                     ),
                     const SizedBox(height: 4),
                     const Text(
-                      'If available, voice uses Groq. Unclear entries may be checked by Gemini after you tap Review.',
+                      'Balance questions use loaded records. Voice may use Groq; unclear entries may use Gemini after Review.',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: muted, fontSize: 12),
                     ),
@@ -482,7 +514,7 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
                       onSubmitted: (_) => submit(),
                       onChanged: (s) => c.parse(s),
                       decoration: InputDecoration(
-                        hintText: 'Describe a debt or payment…',
+                        hintText: 'Ask who owes you, or describe a payment…',
                         counterText: '',
                         filled: true,
                         fillColor: Colors.white,
@@ -507,6 +539,30 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
                       input.text.trim().isEmpty ? null : submit,
                     ),
                   ],
+                ],
+                if (c.answer case final answer?) ...[
+                  gap,
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(answer.title, style: const TextStyle(
+                            fontSize: 17, fontWeight: FontWeight.w700)),
+                          const SizedBox(height: 8),
+                          for (final line in answer.lines)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: SelectableText(line),
+                            ),
+                          const SizedBox(height: 6),
+                          const Text('Based on loaded records, which may be cached. No changes made.',
+                            style: TextStyle(color: muted, fontSize: 12)),
+                        ],
+                      ),
+                    ),
+                  ),
                 ],
                 if (ready && !busy && !listening)
                   TextButton.icon(
@@ -969,7 +1025,7 @@ class _ReviewState extends State<ReviewCard> {
               ),
             if (r.saved)
               const Text(
-                'Sync runs in the background. Reopen AI Assistant to check pending repayments.',
+                'Saved on this device. Reopen AI Assistant to check synchronization.',
               )
             else if (d.blocked)
               Text(d.question!, style: const TextStyle(color: red))
@@ -1179,6 +1235,14 @@ class _ReviewState extends State<ReviewCard> {
               ],
               if (r.error != null)
                 Text(r.error!, style: const TextStyle(color: red)),
+              if (r.duplicateWarning && !r.saving)
+                TextButton(
+                  onPressed: problem == null ? () {
+                    r.identity?.allowDuplicate = true;
+                    c.confirm(r);
+                  } : null,
+                  child: const Text('Confirm a separate, identical transaction'),
+                ),
               TextButton(
                 onPressed: () => change(() => edit = !edit),
                 child: Text(edit ? 'Finish editing' : 'Edit details'),

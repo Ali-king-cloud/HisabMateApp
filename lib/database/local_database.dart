@@ -1,8 +1,23 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
+
+/// Identity of one confirmed user operation, distinct from its duplicate hint.
+class WriteIdentity {
+  WriteIdentity(this.fingerprint, {this.allowDuplicate = false})
+    : id = List.generate(16, (_) => Random.secure().nextInt(256))
+          .map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  final String id;
+  final String fingerprint;
+  bool allowDuplicate;
+}
+
+class PossibleDuplicate extends StateError {
+  PossibleDuplicate() : super('Possible duplicate. Review your recent entries.');
+}
 
 class PendingWrite {
   const PendingWrite({
@@ -13,6 +28,8 @@ class PendingWrite {
     required this.payload,
     required this.createdAt,
     this.failure,
+    this.attempts = 0,
+    this.nextAttemptAt,
   });
 
   final String id;
@@ -22,6 +39,8 @@ class PendingWrite {
   final Map<String, dynamic> payload;
   final DateTime createdAt;
   final String? failure;
+  final int attempts;
+  final DateTime? nextAttemptAt;
 }
 
 class DatabaseHelper {
@@ -60,12 +79,13 @@ class DatabaseHelper {
     final String path = join(await getDatabasesPath(), 'hisabmate.db');
     return await openDatabase(
       path,
-      version: 3,
+      version: 4,
       onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
       onCreate: _onCreate,
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) await _createOutbox(db);
         if (oldVersion < 3) await _createVocabulary(db);
+        if (oldVersion < 4) await _upgradeOutbox(db);
       },
     );
   }
@@ -260,6 +280,7 @@ class DatabaseHelper {
     );
     await _createOutbox(db);
     await _createVocabulary(db);
+    await _upgradeOutbox(db);
   }
 
   Future<void> _createVocabulary(Database db) => db.execute(
@@ -315,6 +336,16 @@ class DatabaseHelper {
         );
   }
 
+  Future<void> _upgradeOutbox(Database db) async {
+    await db.execute('ALTER TABLE pending_writes ADD COLUMN next_attempt_at TEXT');
+    await db.execute('CREATE TABLE operation_receipts('
+        'uid TEXT NOT NULL, operation_id TEXT NOT NULL, fingerprint TEXT NOT NULL, '
+        'entity TEXT NOT NULL, document_id TEXT NOT NULL, created_at TEXT NOT NULL, '
+        'PRIMARY KEY(uid, operation_id))');
+    await db.execute('CREATE INDEX idx_receipt_fingerprint '
+        'ON operation_receipts(uid, fingerprint, created_at)');
+  }
+
   Stream<void> get pendingWriteChanges => _pendingChanges.stream;
 
   Future<void> enqueueWrite({
@@ -323,9 +354,35 @@ class DatabaseHelper {
     required String entity,
     required String documentId,
     required Map<String, dynamic> payload,
+    WriteIdentity? identity,
   }) async {
     final db = await database;
     await db.transaction((txn) async {
+      final now = DateTime.now().toUtc();
+      if (identity != null) {
+        final existing = await txn.query('operation_receipts',
+          where: 'uid = ? AND operation_id = ?', whereArgs: [uid, identity.id]);
+        if (existing.isNotEmpty) {
+          final receipt = existing.single;
+          if (receipt['fingerprint'] != identity.fingerprint ||
+              receipt['entity'] != entity || receipt['document_id'] != documentId) {
+            throw StateError('Operation identity conflict.');
+          }
+          return; // Already queued or acknowledged on this device.
+        }
+        if (!identity.allowDuplicate) {
+          final similar = await txn.query('operation_receipts',
+            where: 'uid = ? AND fingerprint = ? AND created_at >= ?',
+            whereArgs: [uid, identity.fingerprint,
+              now.subtract(const Duration(hours: 24)).toIso8601String()], limit: 1);
+          if (similar.isNotEmpty) throw PossibleDuplicate();
+        }
+        await txn.insert('operation_receipts', {
+          'uid': uid, 'operation_id': identity.id,
+          'fingerprint': identity.fingerprint, 'entity': entity,
+          'document_id': documentId, 'created_at': now.toIso8601String(),
+        });
+      }
       if (entity == 'repayment') {
         final rows = await txn.query(
           'pending_writes',
@@ -375,6 +432,8 @@ class DatabaseHelper {
             ? row['last_error'] as String
             : null,
         createdAt: DateTime.parse(row['created_at']! as String),
+        attempts: row['attempts'] as int,
+        nextAttemptAt: DateTime.tryParse(row['next_attempt_at'] as String? ?? ''),
       );
     }).toList();
   }
@@ -401,13 +460,20 @@ class DatabaseHelper {
     _pendingChanges.add(null);
   }
 
-  Future<void> recordPendingWriteFailure(String id, String error) async {
+  Future<void> retryPendingWrite(String id, {required String uid}) async {
+    final db = await database;
+    await db.update('pending_writes', {'last_error': null, 'next_attempt_at': null, 'attempts': 0},
+      where: 'id = ? AND uid = ? AND last_error LIKE ?', whereArgs: [id, uid, 'review: %']);
+    _pendingChanges.add(null);
+  }
+
+  Future<void> recordPendingWriteFailure(String id, String error, {DateTime? nextAttemptAt}) async {
     final db = await database;
     await db.rawUpdate(
-      'UPDATE pending_writes SET attempts = attempts + 1, last_error = ? WHERE id = ?',
-      <Object?>[error, id],
+      'UPDATE pending_writes SET attempts = attempts + 1, last_error = ?, next_attempt_at = ? WHERE id = ?',
+      <Object?>[error, nextAttemptAt?.toUtc().toIso8601String(), id],
     );
-    if (error.startsWith('review: ')) _pendingChanges.add(null);
+    _pendingChanges.add(null);
   }
 
   Object? _jsonSafe(Object? value) {

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hisabmateapp/controllers/smart_entry_controller.dart';
 import 'package:hisabmateapp/models/smart_transaction_draft.dart';
+import 'package:hisabmateapp/models/debt_model.dart';
 import 'package:hisabmateapp/services/smart_entry/assistant_api.dart';
 import 'package:hisabmateapp/services/smart_entry/financial_context.dart';
 import 'package:hisabmateapp/services/smart_entry/smart_entry_engine.dart';
@@ -71,6 +72,32 @@ void main() {
   setUp(() {
     api = FakeApi();
     c = SmartEntryController('PKR', api: api, engine: engine);
+  });
+  test('read-only answers and follow-ups never call transaction AI', () async {
+    c.debtsLoaded = true;
+    c.pendingLoaded = true;
+    c.debts = const [
+      DebtModel(direction: 'lent', personName: 'Ahmed', title: 'Loan',
+          totalAmount: 500, paidAmount: 100),
+      DebtModel(direction: 'lent', personName: 'Ali', title: 'Loan',
+          totalAmount: 100, currency: 'USD'),
+    ];
+    await c.reviewInput('Who owes me?', online: true);
+    expect(c.answer!.lines, contains('Receivable • PKR 400.00'));
+    expect(c.answer!.lines, contains('Receivable • USD 100.00'));
+    expect(c.reviews, isEmpty);
+    c.parse('what about Ahmed');
+    await c.reviewInput('What about Ahmed?', online: true);
+    expect(c.answer!.lines, contains('Receivable • PKR 400.00'));
+    expect(c.answer!.lines.join(' '), isNot(contains('USD')));
+    expect(c.reviews, isEmpty);
+    await c.reviewInput('How much did I spend last month?', online: true);
+    expect(c.answer!.title, 'Try a supported question');
+    expect(c.reviews, isEmpty);
+    expect(api.calls, 0);
+    await c.reviewInput('I lent Ahmed 500', online: false);
+    expect(c.answer, isNull);
+    expect(c.reviews.single.d.intent, Intent.lent);
   });
   test(
     'cloud voice preflight selects local mode when Groq is unavailable',

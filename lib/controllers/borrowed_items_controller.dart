@@ -1,6 +1,7 @@
 import 'package:get/get.dart';
 
 import '../database/firestore_database.dart';
+import '../database/local_database.dart';
 import '../models/borrowed_item_model.dart';
 
 class BorrowedItemsController extends GetxController {
@@ -12,8 +13,9 @@ class BorrowedItemsController extends GetxController {
   Future<String> addBorrowedItem(
     BorrowedItemModel item, {
     bool background = false,
+    WriteIdentity? identity,
   }) {
-    if (background) return _database.queueItem(item);
+    if (background) return _database.queueItem(item, identity: identity);
     return _database.addBorrowedItem(item);
   }
 

@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:typed_data';
 
 import '../services/smart_entry/assistant_api.dart';
 import '../services/smart_entry/financial_context.dart';
+import '../services/smart_entry/finance_query.dart';
 
 import 'package:get/get.dart';
 
@@ -39,6 +41,8 @@ List<DebtModel> matchingDebts(SmartDraft d, Iterable<DebtModel> debts) => debts
 class Review {
   Review(this.d);
   final SmartDraft d;
+  WriteIdentity? identity;
+  bool duplicateWarning = false;
   String? group, payer, debtId, error;
   bool saving = false, saved = false, manualParticipants = false;
   final selected = <String>{};
@@ -93,9 +97,9 @@ class Review {
     return null;
   }
 
-  String fingerprint(String uid) => [
+  String fingerprint(String uid) => jsonEncode([
     uid,
-    d.intent,
+    d.intent.name,
     d.person.trim().toLowerCase(),
     if (d.personal || d.intent == Intent.shared)
       d.category.trim().toLowerCase(),
@@ -109,7 +113,7 @@ class Review {
     payer,
     debtId,
     ...(selected.toList()..sort()),
-  ].join('|');
+  ]);
 }
 
 class SmartEntryController extends GetxController {
@@ -119,6 +123,7 @@ class SmartEntryController extends GetxController {
   final _cache = <String, Map<String, dynamic>>{};
   String? original, notice;
   bool processing = false, transcribing = false, retryable = false;
+  bool transcriptionFailed = false;
   int _generation = 0;
 
   void cancelRequest() {
@@ -126,6 +131,7 @@ class SmartEntryController extends GetxController {
     api?.cancel();
     processing = false;
     transcribing = false;
+    transcriptionFailed = false;
     retryable = false;
     notice = null;
     refreshView();
@@ -162,7 +168,8 @@ class SmartEntryController extends GetxController {
       original = text;
       return text;
     } catch (error, stackTrace) {
-      if (id == _generation) {
+      if (id == _generation && !disposed) {
+        transcriptionFailed = true;
         notice = 'Transcription unavailable. Record again, choose device speech or type.';
         developer.log(
           'Voice transcription failed.',
@@ -185,7 +192,13 @@ class SmartEntryController extends GetxController {
     if (processing || transcribing || reviews.any((r) => r.saving)) {
       return;
     }
+    final query = FinanceQuery.parse(input, previous: _previousQuestion);
     parse(input);
+    if (query != null) {
+      _showQuestion(query);
+      return;
+    }
+    _previousQuestion = null;
     final id = _generation;
     if (online && memory.needsHelp(preview)) {
       processing = true;
@@ -268,6 +281,29 @@ class SmartEntryController extends GetxController {
   final friends = <String>{};
   List<DebtModel> debts = [];
   List<GroupModel> groups = [];
+  List<BorrowedItemModel> items = [];
+  bool debtsLoaded = false, groupsLoaded = false, itemsLoaded = false,
+      pendingLoaded = false;
+  FinanceQuestion? _previousQuestion, activeQuestion;
+
+  FinanceAnswer? get answer {
+    final question = activeQuestion;
+    if (question == null) return null;
+    return FinanceQuery.answer(question, now: DateTime.now(),
+        debts: debtsLoaded ? debts : null,
+        groups: groupsLoaded ? groups : null,
+        items: itemsLoaded ? items : null,
+        pendingCount: pendingLoaded ? payments.length : null,
+        aliases: memory.aliases);
+  }
+
+  void _showQuestion(FinanceQuestion query) {
+    activeQuestion = query;
+    _previousQuestion = query.kind == FinanceQuestionKind.unsupported ? null : query;
+    memory.remember([]);
+    refreshView();
+  }
+
   List<PendingWrite> payments = [];
   late final db = Get.find<FirestoreDatabase>();
   late final uid = db.requiredUid;
@@ -294,8 +330,16 @@ class SmartEntryController extends GetxController {
     subscriptions.add(
       Get.find<DebtController>().watchDebts().listen((v) {
         debts = v;
+        debtsLoaded = true;
         refreshView();
-      }, onError: failed),
+      }, onError: (Object e) { debtsLoaded = false; failed(e); }),
+    );
+    subscriptions.add(
+      db.watchBorrowedItems().listen((v) {
+        items = v;
+        itemsLoaded = true;
+        refreshView();
+      }, onError: (Object e) { itemsLoaded = false; failed(e); }),
     );
     subscriptions.add(
       Get.find<FriendsController>().watchFriendships().listen((v) {
@@ -312,8 +356,9 @@ class SmartEntryController extends GetxController {
     subscriptions.add(
       shared.watchGroups().listen((v) {
         groups = v;
+        groupsLoaded = true;
         refreshView();
-      }, onError: failed),
+      }, onError: (Object e) { groupsLoaded = false; failed(e); }),
     );
     subscriptions.add(
       DatabaseHelper.instance.pendingWriteChanges.listen((_) => loadPending()),
@@ -324,11 +369,11 @@ class SmartEntryController extends GetxController {
 
   Future<void> loadPending() async {
     try {
-      payments = (await DatabaseHelper.instance.getPendingWrites(uid: uid))
-          .where((w) => w.entity == 'repayment')
-          .toList();
+      payments = await DatabaseHelper.instance.getPendingWrites(uid: uid);
+      pendingLoaded = true;
       refreshView();
     } catch (e) {
+      pendingLoaded = false;
       failed(e);
     }
   }
@@ -339,8 +384,17 @@ class SmartEntryController extends GetxController {
       r.listener?.cancel();
     }
     reviews.clear();
+    activeQuestion = null;
+    final query = FinanceQuery.parse(input, previous: _previousQuestion);
+    if (query != null) {
+      preview = [];
+      if (review) _showQuestion(query);
+      refreshView();
+      return;
+    }
     preview = memory.parse(engine ??= SmartEntryEngine(), input, currency);
     if (review) {
+      _previousQuestion = null;
       reviews.addAll(preview.map(Review.new));
       memory.remember(preview);
     }
@@ -387,7 +441,12 @@ class SmartEntryController extends GetxController {
     _recent.removeWhere(
       (_, at) => DateTime.now().difference(at).inMinutes >= 2,
     );
-    if (_recent.containsKey(key)) {
+    if (r.identity?.fingerprint != key) {
+      r.identity = WriteIdentity(key);
+      r.duplicateWarning = false;
+    }
+    if (_recent.containsKey(key) && !(r.identity?.allowDuplicate ?? false)) {
+      r.duplicateWarning = true;
       r.error = 'Possible duplicate. Check your recent entries first.';
       refreshView();
       return;
@@ -401,6 +460,7 @@ class SmartEntryController extends GetxController {
       memory.remember([r.d], saved: true);
     } catch (e) {
       _recent.remove(key);
+      r.duplicateWarning = e is PossibleDuplicate;
       r.error = e is StateError
           ? e.message
           : 'Could not queue this entry. Check storage and retry.';
@@ -421,6 +481,7 @@ class SmartEntryController extends GetxController {
         currency: d.currency,
         category: d.category,
         spentAt: d.date,
+        identity: r.identity,
       );
     } else if (d.intent.item) {
       await Get.find<BorrowedItemsController>().addBorrowedItem(
@@ -434,6 +495,7 @@ class SmartEntryController extends GetxController {
           reminderAt: d.reminder ? d.due : null,
         ),
         background: true,
+        identity: r.identity,
       );
     } else if (d.intent.loan) {
       await Get.find<DebtController>().addDebt(
@@ -448,12 +510,14 @@ class SmartEntryController extends GetxController {
           reminderEnabled: d.reminder,
         ),
         background: true,
+        identity: r.identity,
       );
     } else if (d.intent.payment) {
       await Get.find<DebtController>().queueRepayment(
         r.target(debts)!,
         d.minor!,
         d.date,
+        identity: r.identity,
       );
     } else if (d.intent == Intent.shared) {
       final expense = shared.createExpense(
@@ -465,7 +529,7 @@ class SmartEntryController extends GetxController {
         payer: r.paidBy!,
         participants: r.participants,
       );
-      await shared.addExpense(r.group!, expense, background: true);
+      await shared.addExpense(r.group!, expense, background: true, identity: r.identity);
     } else {
       throw StateError('Select a transaction type.');
     }
