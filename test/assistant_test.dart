@@ -207,7 +207,7 @@ void main() {
     expect(c.answer!.lines.join(' '), isNot(contains('USD')));
     expect(c.reviews, isEmpty);
     await c.reviewInput('How much did I spend last month?', online: true);
-    expect(c.answer!.title, 'Try a supported question');
+    expect(c.answer!.title, 'Personal spending');
     expect(c.reviews, isEmpty);
     expect(api.calls, 0);
     await c.reviewInput('I lent Ahmed 500', online: false);

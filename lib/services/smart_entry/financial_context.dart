@@ -21,6 +21,10 @@ class FinancialContext {
       r'^(?:(?:nahi|no|actually) )?(\d+(?:\.\d+)?k?) (?:nahi|not) (\d+(?:\.\d+)?k?)(?: (?:diye|liye|thay|tha|the|hain|تھے|تھا))*$',
     ).firstMatch(s);
     final prior = previous;
+    if (canCorrect && prior != null && correction == null) {
+      final clarified = _clarify(s, prior);
+      if (clarified != null) return [clarified];
+    }
     if (correction != null) {
       final d = SmartDraft(raw, languageOf(raw), engine.clock(), currency);
       if (!canCorrect ||
@@ -106,6 +110,54 @@ class FinancialContext {
       }
     }
     return drafts;
+  }
+
+  SmartDraft? _clarify(String reply, SmartDraft prior) {
+    // Accept a bare answer only for the missing field of one unsaved draft.
+    // Keep the original time, currency and evidence through the follow-up.
+    if (prior.intent == Intent.unknown && prior.person.isNotEmpty) {
+      final kind = switch (reply) {
+        'lent' || 'i lent' || 'udhar diye' || 'maine udhar diye' => Intent.lent,
+        'borrowed' ||
+        'i borrowed' ||
+        'udhar liye' ||
+        'maine udhar liye' => Intent.borrowed,
+        'repaid' || 'wapas diye' || 'i repaid' => Intent.repaid,
+        'repayment received' || 'wapas liye' => Intent.received,
+        'expense' || 'personal expense' || 'kharch' => Intent.expense,
+        _ => null,
+      };
+      if (kind == null || prior.item.isNotEmpty) return null;
+      prior.intent = kind;
+      if (prior.personal) prior.person = '';
+      prior.suggestion = null;
+    } else if (prior.intent != Intent.unknown &&
+        !prior.intent.item &&
+        prior.minor == null &&
+        (prior.person.isNotEmpty ||
+            prior.personal ||
+            prior.intent == Intent.shared)) {
+      final amount = amountOf(
+        reply.replaceAll(RegExp(r'\brs\b'), '').trim(),
+        field: true,
+      );
+      if (amount == null) return null;
+      prior.minor = amount;
+      if (reply.split(' ').contains('rs')) prior.currency = 'PKR';
+    } else if (prior.person.isEmpty &&
+        (prior.intent.item || prior.intent.loan || prior.intent.payment) &&
+        RegExp(r'^[a-zء-ی\u0900-\u097f]+(?: [a-zء-ی\u0900-\u097f]+)?$')
+            .hasMatch(reply) &&
+        !RegExp(
+          r'\b(cancel|nahi|no|yes|maybe|unknown|not|i|me|he|she|him|her|liye|diye|udhar|rs|hundred|stop|ok|okay|save|confirm)\b',
+        ).hasMatch(reply) &&
+        !amountPattern.hasMatch(reply)) {
+      prior.person = aliases[reply] ?? displayName(reply);
+    } else {
+      return null;
+    }
+    prior.reasons.add('Updated the previous draft from your reply.');
+    return prior;
   }
 
   bool needsHelp(List<SmartDraft> events) =>
@@ -207,9 +259,7 @@ class FinancialContext {
       }
       for (final d in drafts) {
         d.unresolved = true;
-        d.reasons.add(
-          'Gemini separated events. Confirm the date for each one.',
-        );
+        d.reasons.add('AI separated events. Confirm the date for each one.');
       }
     }
     for (final (i, d) in drafts.indexed) {
@@ -218,9 +268,7 @@ class FinancialContext {
       final source = normalize(e['source']);
       if (['planned', 'negated', 'correction'].contains(status)) {
         d.blocked = true;
-        d.reasons.add(
-          'Gemini flagged this as $status. Rephrase before recording.',
-        );
+        d.reasons.add('AI flagged this as $status. Rephrase before recording.');
         continue;
       }
       if (e['relatedTo'] >= 0) {
@@ -231,10 +279,15 @@ class FinancialContext {
           d.category == 'Other' &&
           e['category'] != 'Other') {
         d.category = e['category'];
-        d.reasons.add('Gemini suggested the category. Check it before saving.');
+        d.reasons.add('AI suggested the category. Check it before saving.');
       }
-      final amount = amountOf(normalize(e['amount']), field: true);
-      if (e['amount'] != '' && (amount == null || amount != d.minor)) {
+      final evidence = normalize(e['amount'])
+          .replaceAll(RegExp(r'\b(?:rs|pkr|usd|eur|gbp)\b|[$₨£€]'), '')
+          .trim();
+      final amount = amountOf(evidence, field: true);
+      if (!d.intent.item &&
+          e['amount'] != '' &&
+          (amount == null || amount != d.minor)) {
         d.minor = null;
         d.reasons.add('Amounts disagree. Check the exact amount.');
       }
@@ -243,12 +296,12 @@ class FinancialContext {
           d.alias == null &&
           !d.personal &&
           d.intent != Intent.shared &&
-          RegExp(r'^[a-zA-Zء-ی ]{1,60}$').hasMatch(person)) {
+          RegExp(r'^[a-zA-Zء-ی\u0900-\u097f ]{1,60}$').hasMatch(person)) {
         if (d.person.isEmpty &&
             source.contains(person.toLowerCase()) &&
             d.source.contains(person.toLowerCase())) {
           d.person = person;
-        } else if (d.person.toLowerCase() != person.toLowerCase()) {
+        } else if (d.person.toLowerCase() != normalize(person)) {
           d.person = '';
           d.reasons.add('Person unclear. Choose the correct name.');
         }
@@ -259,7 +312,14 @@ class FinancialContext {
               .hasMatch(normalize(e['date']))) {
         d.unresolved = true;
       }
-      if (proposed != d.intent || status == 'unclear' || e['ambiguity'] != '') {
+      final completeItem =
+          d.intent.item && d.question == null && status == 'completed';
+      // A missing optional price or return date does not undo an explicit
+      // item transfer. A conflicting direction still needs clarification.
+      final noItemOpinion = completeItem && proposed == Intent.unknown;
+      if (proposed != d.intent && !noItemOpinion ||
+          status == 'unclear' ||
+          e['ambiguity'] != '' && !completeItem) {
         d.intent = Intent.unknown;
         if (proposed != Intent.unknown) {
           d.suggestion = proposed;
@@ -268,7 +328,7 @@ class FinancialContext {
       if (e['ambiguity'] != '') {
         d.reasons.add('Check · ${e['ambiguity']}');
       }
-      d.reasons.add('Gemini suggestion · ${e['explanation']}');
+      d.reasons.add('AI suggestion · ${e['explanation']}');
     }
     return drafts;
   }

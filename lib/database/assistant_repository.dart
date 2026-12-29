@@ -10,6 +10,11 @@ import '../models/smart_transaction_draft.dart';
 import '../services/expense_builder.dart';
 import 'firestore_database.dart';
 import 'local_database.dart';
+import 'ledger_repository.dart';
+import 'plan_repository.dart';
+import '../services/smart_entry/finance_query.dart';
+import '../services/smart_entry/finance_reports.dart';
+import '../services/ledger.dart';
 
 /// Captures the account on creation. A delayed action cannot target a new user.
 class AssistantRepository with ExpenseBuilder {
@@ -27,6 +32,38 @@ class AssistantRepository with ExpenseBuilder {
       FirebaseAuth.instance.authStateChanges().map((u) => u?.uid);
   Stream<List<PendingWrite>> pending() =>
       DatabaseHelper.instance.watchPending(uid);
+  Stream<FinanceAnswer> report(FinanceQuestion q) async* {
+    _check();
+    final now = DateTime.now();
+    if (q.kind == FinanceQuestionKind.schema) {
+      final base = FinanceQuery.answer(q, now: now);
+      final columns = await DatabaseHelper.instance.describeTables();
+      _check();
+      yield FinanceAnswer(base.title, [
+        ...base.lines,
+        'SQLite • local table columns and types',
+        ...columns,
+      ]);
+      return;
+    }
+    final records = LedgerRepository(_db);
+    if (q.kind == FinanceQuestionKind.spending) {
+      final window = q.window(now);
+      final ledger = Ledger();
+      await for (final batch in records.pages(window)) {
+        _check();
+        ledger.append(batch, window);
+        if (batch.more && batch.rows.isEmpty) continue;
+        yield spendingAnswer(ledger, window);
+      }
+    } else if (q.kind == FinanceQuestionKind.bills ||
+        q.kind == FinanceQuestionKind.budgets) {
+      final plans = await PlanRepository(records).list();
+      _check();
+      yield planAnswer(plans, bills: q.kind == FinanceQuestionKind.bills);
+    }
+  }
+
   Stream<List<DebtModel>> debts() {
     _check();
     return _db.watchDebts();
@@ -79,6 +116,7 @@ class AssistantRepository with ExpenseBuilder {
       await _db.queueItem(
         BorrowedItemModel(
           itemName: d.item.trim(),
+          quantity: d.quantity,
           personName: d.person.trim(),
           personContact: r.contact,
           direction: d.intent.direction,

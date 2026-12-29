@@ -2,6 +2,7 @@ import '../../models/borrowed_item_model.dart';
 import '../../models/debt_model.dart';
 import '../../models/group_model.dart';
 import '../money.dart';
+import '../ledger.dart';
 
 enum AssistantIntent { query, createDraft, clarify, unsupported }
 
@@ -13,6 +14,10 @@ enum FinanceQuestionKind {
   items,
   groups,
   sync,
+  spending,
+  budgets,
+  bills,
+  schema,
   clarify,
   unsupported,
 }
@@ -24,8 +29,20 @@ class FinanceQuestion {
     this.itemDirection,
     this.contact,
     this.currency,
+    this.period = Period.month,
+    this.previousPeriod = false,
   });
   final FinanceQuestionKind kind;
+  final Period period;
+  final bool previousPeriod;
+  Window window(DateTime now) {
+    final current = Window.at(now, period);
+    final d = current.start;
+    return previousPeriod
+        ? Window.at(DateTime(d.year, d.month, d.day - 1), period)
+        : current;
+  }
+
   final String? person;
   final String? itemDirection, contact, currency;
   FinanceQuestion forContact(String value) =>
@@ -53,7 +70,10 @@ class FinanceQuery {
   static final _invalidName = RegExp(
     r'\b(and|or|yesterday|tomorrow|today|last|next|in|for|on|this)\b',
   );
-  static final _followUp = RegExp('^what about $_name\$', unicode: true);
+  static final _followUp = RegExp(
+    '^(?:what about|aur|and|اور) $_name\$',
+    unicode: true,
+  );
   static final _questionWords = RegExp(
     r'(?:^| )(?:kitne|kitna|kitni|kya|کتنے|کتنا|کتنی|کیا|how much|who owes|how many|when is|what about)(?: |$)|^(?:please )?(?:show|list|tell me|check|find|give me a summary|calculate|search|display|summarize|will|would|was|were|have i)\b',
   );
@@ -71,7 +91,21 @@ class FinanceQuery {
 
   static const _name = r"([a-zà-ÿء-ی][a-zà-ÿء-ی .'-]{0,59})";
   static const _patterns = <FinanceQuestionKind, List<String>>{
+    FinanceQuestionKind.budgets: [
+      r'(?:(?:show|list|what are) )?(?:my )?budgets?',
+      r'(?:mera|mere) budgets?(?: dikhao)?',
+    ],
+    FinanceQuestionKind.bills: [
+      r'(?:(?:show|list|what are) )?(?:my )?(?:recurring |upcoming )?bills',
+      r'mere bills(?: dikhao)?',
+    ],
+    FinanceQuestionKind.schema: [
+      r'(?:(?:show|show me|describe|what is|list) )?(?:the |my )?(?:database |db |firestore |sqlite )?(?:schema|tables|collections)(?: dikhao)?',
+      r'database ka schema(?: dikhao)?',
+    ],
     FinanceQuestionKind.owedToMe: [
+      r'(?:kitne (?:paise|pese) (?:mujhe |mere )?(?:milne|lene)|(?:mere|mujhe) kitne (?:paise|pese) (?:milne|lene))(?: hai| hain| he| hen)?',
+      r'how much (?:is owed to me|money is owed to me|do i have to receive)',
       r'who owes me(?: money)?',
       r'(?:show |list )?(?:my )?receivables',
       r'what am i owed',
@@ -86,6 +120,14 @@ class FinanceQuery {
       '$_name ne (?:mujhe )?kitne (?:paise|pese) dene hain',
     ],
     FinanceQuestionKind.iOwe: [
+      'mujhe $_name ko kitn(?:a|e)(?: paise| pese)? (?:dene|dena|wapas karne) (?:hai|hain|he|hen)',
+      r'(?:mere|mera) (?:total )?(?:debt|debts|qarz|karz|udhar|udhaar)(?: batao| dikhao)?',
+      r'(?:(?:please |mujhe |batao |total |mera |abhi )*)(?:(?:mere|mujh) (?:pr|par|pe|per) )?(?:kitna |kitna total |total kitna )?(?:debt|qarz|qarza|karz|karza|udhaar|udhar)(?: baqi| baki| remaining)?(?: hai| he| ha| h| hai abhi)?(?: (?:mere|mujh) (?:pr|par|pe|per))?(?: hai| he| ha| h)?(?: batao)?',
+      r'(?:mera |mere )(?:total )?(?:debt|qarz|qarza|karz|karza|udhaar|udhar) kitna(?: hai| he| h| ha)?',
+      r'(?:what is |show |show me )?my (?:total |outstanding )?(?:debt|debts|debt balance)',
+      r'how much (?:debt do i have|money do i owe|do i owe in total|do i still owe|do i owe overall|do i owe right now)',
+      r'(?:مجھ|میرے) (?:پر|پہ) کتنا (?:قرض|ادھار) ہے',
+      r'(?:मेरे|मुझ) (?:पर|पे) कितना (?:कर्ज|कर्ज़|उधार|डेट|डेब्ट) है',
       r'who do i owe(?: money)?',
       r'(?:show |list )?(?:my )?payables',
       'مجھے $_name کو کتنے پیسے دینے ہیں',
@@ -128,8 +170,37 @@ class FinanceQuery {
       for (final pattern in patterns) RegExp('^$pattern\$', unicode: true),
     ]),
   );
+  static final _spending = RegExp(
+    r'^(?:(?:how much (?:did i spend|have i spent)|(?:show |list )?(?:my )?(?:spending|expenses)(?: for)?) (today|yesterday|(?:this|last) (?:week|month))|(aaj|kal|is hafte|is mahine|pichle hafte|pichle mahine|آج|کل|اس مہینے|پچھلے مہینے|आज|इस महीने|पिछले महीने) (?:(?:maine|main ne|mera|میں نے|मैंने) )?(?:kitna kharch(?:a)?(?: kiya| hua)?|kharcha|کتنا خرچ کیا|कितना खर्च किया))$',
+  );
   static FinanceQuestion? parse(String raw, {FinanceQuestion? previous}) {
-    final s = _clean(raw).replaceAll('paisay', 'paise').replaceAll('۷', '7');
+    final s = _clean(raw)
+        .replaceAll('paisay', 'paise')
+        .replaceAll('۷', '7')
+        .replaceAll(RegExp(r'\bkitn[ae]y?\b(?= debt)'), 'kitna');
+    final spending = _spending.firstMatch(s);
+    if (spending != null) {
+      final when = spending[1] ?? spending[2]!;
+      return FinanceQuestion(
+        FinanceQuestionKind.spending,
+        period: when.endsWith('week') || when.endsWith('hafte')
+            ? Period.week
+            : [
+                'today',
+                'yesterday',
+                'aaj',
+                'kal',
+                'آج',
+                'کل',
+                'आज',
+              ].contains(when)
+            ? Period.day
+            : Period.month,
+        previousPeriod: RegExp(
+          r'^(last |yesterday|kal|pichle |کل|پچھلے |पिछले )',
+        ).hasMatch(when),
+      );
+    }
     final filter = _currencySuffix.firstMatch(s);
     if (filter != null) {
       final head = s.substring(0, filter.start);
@@ -165,7 +236,15 @@ class FinanceQuery {
           ? const FinanceQuestion(FinanceQuestionKind.clarify)
           : previous;
     }
-    if (_ambiguous.hasMatch(s) && s != 'due next 7 days') {
+    if ((_ambiguous.hasMatch(s) && s != 'due next 7 days') ||
+        const {
+          'debt',
+          'qarz',
+          'qarza',
+          'karza',
+          'karz',
+          'udhaar',
+        }.contains(s)) {
       return const FinanceQuestion(FinanceQuestionKind.clarify);
     }
     final hasQuestion = raw.contains('?') || raw.contains('؟');
@@ -210,6 +289,9 @@ class FinanceQuery {
     if (hasQuestion ||
         _questionWords.hasMatch(s) ||
         _urduQuestion.hasMatch(s) ||
+        RegExp(
+          r'(?:^| )(?:कितना|कितने|कितनी|क्या|कौन|किसने|किसको|کس|کون)(?: |$)',
+        ).hasMatch(s) ||
         _questionStart.hasMatch(s)) {
       return const FinanceQuestion(FinanceQuestionKind.unsupported);
     }
@@ -229,6 +311,22 @@ class FinanceQuery {
       'Records are loading or unavailable. Try again after synchronization.',
     ];
     switch (question.kind) {
+      case FinanceQuestionKind.spending:
+        return const FinanceAnswer('Personal spending', unavailable);
+      case FinanceQuestionKind.budgets:
+      case FinanceQuestionKind.bills:
+        return const FinanceAnswer('Budgets & bills', unavailable);
+      case FinanceQuestionKind.schema:
+        return const FinanceAnswer('Database schema', [
+          'Firestore • app collections and key fields',
+          'users/{uid} → profile, friends and notifications',
+          'users/{uid}/debts → personName, direction, totalAmount, paidAmount, currency, dueDate. Each debt has repayments.',
+          'users/{uid}/borrowed_items → itemName, quantity, personName, direction, expectedReturnDate, status',
+          'users/{uid}/activities → type, title, amountMinor, currency, spentAt',
+          'users/{uid}/plans → category, minor, currency, period, threshold, anchor, index',
+          'groups/{id} → name, memberUids, currency, totalExpensesAmount. Subcollections include members, expenses and settlements.',
+          'userDirectory and friendships → contact discovery and accepted connections',
+        ]);
       case FinanceQuestionKind.clarify:
         return const FinanceAnswer('Which records?', [
           'Choose money owed to you, money you owe, or a due date range.',
@@ -237,6 +335,7 @@ class FinanceQuery {
         return const FinanceAnswer('Try a supported question', [
           'Who owes me? • How much do I owe? • Overdue debts • Due next 7 days',
           'Show items • My groups • Pending sync',
+          'My spending this month • My budgets • My bills • Database schema',
           'Describe completed transactions separately.',
         ]);
       case FinanceQuestionKind.sync:

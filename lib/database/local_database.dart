@@ -79,6 +79,25 @@ class DatabaseHelper {
 
   DatabaseHelper._();
 
+  /// Only app-owned table definitions. No user text enters a SQL statement.
+  Future<List<String>> describeTables() async {
+    final db = await database;
+    final result = <String>[];
+    for (final table in {
+      ..._tables,
+      'smart_aliases',
+      'assistant_settings',
+      'pending_writes',
+      'operation_receipts',
+    }) {
+      final columns = await db.rawQuery('PRAGMA table_info($table)');
+      if (columns.isEmpty) continue;
+      final fields = columns.map((c) => "${c['name']} ${c['type']}");
+      result.add('$table (${fields.join(', ')})');
+    }
+    return result;
+  }
+
   void _validateTable(String table) {
     if (!_tables.contains(table)) {
       throw ArgumentError.value(table, 'table', 'Unknown cache table');
@@ -95,13 +114,14 @@ class DatabaseHelper {
     final String path = join(await getDatabasesPath(), 'hisabmate.db');
     return await openDatabase(
       path,
-      version: 4,
+      version: 5,
       onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
       onCreate: _onCreate,
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) await _createOutbox(db);
         if (oldVersion < 3) await _createVocabulary(db);
         if (oldVersion < 4) await _upgradeOutbox(db);
+        if (oldVersion < 5) await _createAssistantSettings(db);
       },
     );
   }
@@ -297,6 +317,39 @@ class DatabaseHelper {
     await _createOutbox(db);
     await _createVocabulary(db);
     await _upgradeOutbox(db);
+    await _createAssistantSettings(db);
+  }
+
+  Future<void> _createAssistantSettings(Database db) => db.execute(
+    'CREATE TABLE assistant_settings(uid TEXT PRIMARY KEY, chat TEXT NOT NULL, voice TEXT NOT NULL, reports INTEGER NOT NULL, device INTEGER NOT NULL, language TEXT NOT NULL)',
+  );
+
+  Future<Map<String, Object?>?> assistantSettings(String uid) async {
+    final rows = await (await database).query(
+      'assistant_settings',
+      where: 'uid = ?',
+      whereArgs: [uid],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : rows.first;
+  }
+
+  Future<void> saveAssistantSettings(
+    String uid, {
+    required String chat,
+    required String voice,
+    required bool reports,
+    required bool device,
+    required String language,
+  }) async {
+    await (await database).insert('assistant_settings', {
+      'uid': uid,
+      'chat': chat,
+      'voice': voice,
+      'reports': reports ? 1 : 0,
+      'device': device ? 1 : 0,
+      'language': language,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   Future<void> _createVocabulary(Database db) => db.execute(

@@ -10,6 +10,13 @@ class SpeechOrchestrator {
 
   final Connectivity _connectivity;
   final SpeechService _deviceSpeech;
+  String language =
+      switch (WidgetsBinding.instance.platformDispatcher.locale.languageCode) {
+        'hi' => 'hi',
+        'ur' => 'ur',
+        _ when const bool.fromEnvironment('ASSISTANT_DIRECT_TEST') => 'ur',
+        _ => 'en',
+      };
 
   Future<bool> networkConnected() async {
     final states = await _connectivity.checkConnectivity().timeout(
@@ -26,10 +33,6 @@ class SpeechOrchestrator {
     ValueChanged<String> onTranscript, {
     bool allowOnline = false,
   }) {
-    final locale = WidgetsBinding.instance.platformDispatcher.locale;
-    final language = locale.languageCode.toLowerCase().startsWith('ur')
-        ? 'ur'
-        : 'en';
     return _deviceSpeech.start(language, allowOnline, onTranscript);
   }
 }

@@ -23,6 +23,11 @@ void main() {
       payload: {'debtId': 'loan', 'minor': 101, 'paidAt': DateTime(2026, 1, 5)},
     );
     await helper.rememberAlias('alice', 'abu', 'Abdullah');
+    final schema = (await helper.describeTables()).join(' ');
+    expect(schema, contains('borrowed_items'));
+    expect(schema, contains('quantity INTEGER'));
+    expect(schema, contains('operation_receipts'));
+    expect(schema, isNot(contains('Abdullah')));
     expect(await helper.aliases('bob'), isEmpty);
     expect((await helper.aliases('alice'))['abu'], 'Abdullah');
     await helper.rememberAlias('alice', 'abu', null);

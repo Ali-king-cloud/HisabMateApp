@@ -17,7 +17,7 @@ final class Entry extends LocalResult {
   final List<SmartDraft> drafts;
 }
 
-/// One sheet, one account. Only an entry can reach the online interpreter.
+/// One conversation, one account. Only a new entry can reach the interpreter.
 class AssistantSession {
   AssistantSession(this.currency, {SmartEntryEngine? engine})
     : engine = engine ?? SmartEntryEngine();
@@ -27,6 +27,7 @@ class AssistantSession {
   final memory = FinancialContext();
   FinanceQuestion? _previous;
   final _responses = <String, Map<String, dynamic>>{};
+  void clearResponses() => _responses.clear();
 
   LocalResult route(String text) {
     final question = FinanceQuery.parse(text, previous: _previous);

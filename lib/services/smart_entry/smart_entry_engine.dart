@@ -56,13 +56,13 @@ String displayName(String s) => s
     .map((w) => w[0].toUpperCase() + w.substring(1))
     .join(' ');
 
-const _name = r'[a-zء-ی]+';
+const _name = r'[a-zء-ی\u0900-\u097f]+';
 String personOf(String s) {
   final cleaned = s
       .replaceAll(amountPattern, ' ')
       .replaceAll(
         RegExp(
-          r'\b(i|me|rs|pkr|usd|eur|gbp|udhar|partially|partial|some|money|cash|my|to me|a|an|the|on|at)\b|[$€£]',
+          r'\b(maine|i|me|rs|pkr|usd|eur|gbp|udhar|hundred|partially|partial|some|money|cash|my|to me|a|an|the|on|at)\b|[$€£]',
         ),
         ' ',
       )
@@ -77,7 +77,7 @@ String personOf(String s) {
     final name = RegExp(pattern).firstMatch(cleaned)?[1];
     if (name != null &&
         !RegExp(
-          r'\b(lent|borrowed|paid|gave|to|from|return|back|due|wapas|ko|se|ne|diye|liye|loan|received|split|laptop|book)\b',
+          r'\b(lent|borrowed|paid|gave|to|from|return|back|due|wapas|ko|se|ne|diye|liye|loan|received|split|laptop|book|mujhe|mujhse|us|usse|mein)\b',
         ).hasMatch(name)) {
       return displayName(name);
     }
@@ -87,7 +87,7 @@ String personOf(String s) {
 
 List<String> participants(String s) {
   final match = RegExp(
-    r'with (.+?)(?: equally| split|$)|([a-zء-ی]+(?: aur [a-zء-ی]+)*) ke sath',
+    r'with (.+?)(?: equally| split|$)|([a-zء-ی\u0900-\u097f]+(?: aur [a-zء-ی\u0900-\u097f]+)*) ke sath',
   ).firstMatch(s);
   if (match == null) return [];
   return (match[1] ?? match[2]!)
@@ -113,6 +113,15 @@ Intent classify(String s, SmartDraft d) {
   }
   if (has('split|equally|shared|baant')) return Intent.shared;
   if (has('spent|kharch|bought')) return Intent.expense;
+  // "Ali ne mujhse liye" and "maine Ali se liye" reverse the roles.
+  if (has('ne') && has('se|ko') || has('diye') && has('liye')) {
+    return Intent.unknown;
+  }
+  if (has('ne') && has('liye')) {
+    if (!has('mujhse')) return Intent.unknown;
+    if (has('wapas')) return d.item.isEmpty ? Intent.repaid : Intent.unknown;
+    return d.item.isEmpty ? Intent.lent : Intent.itemLent;
+  }
   final incoming =
       has('ne|from|mujhe|se') ||
       !s.startsWith('i ') &&
@@ -155,6 +164,40 @@ Intent classify(String s, SmartDraft d) {
   return Intent.unknown;
 }
 
+final _object = RegExp(
+  r'(?:^|\s)(laptops?|books?|phones?|bikes?|cars?|chargers?|cameras?|watches|watch|pens?|mobiles?|keys?|bags?|pencils?|notebooks?|کتاب|موبائل|گاڑی|فون)(?=\s|$)',
+);
+
+void _readValue(String s, SmartDraft draft) {
+  final objects = _object.allMatches(s).toList();
+  if (objects.isEmpty ||
+      RegExp(r'\b(spent|bought|kharch|split|shared|equally)\b').hasMatch(s)) {
+    draft.minor = amountOf(s);
+    return;
+  }
+  // A count is attached to the object, never a currency amount. Reject
+  // mixtures such as "two pens for Rs 100" until the user clarifies.
+  final match = objects.first;
+  final prefix = s.substring(0, match.start).trim();
+  final count = amountPattern.allMatches(prefix).lastOrNull;
+  final counted = count != null && count.end == prefix.length;
+  final rest = counted ? s.replaceRange(count.start, count.end, '') : s;
+  if (objects.length != 1 ||
+      RegExp(
+        r'[$€£₨₹]|\d|\b(rs|pkr|usd|money|cash|hundred|hazar|lakh|crore|or|ya|about|around)\b',
+      ).hasMatch(rest) ||
+      amountPattern.hasMatch(rest)) {
+    draft.quantity = 0;
+    draft.reasons.add(
+      'Separate the item and the payment, or clarify the quantity.',
+    );
+  } else if (counted) {
+    final n = count[1]!;
+    draft.quantity = count[2] == null ? int.tryParse(numbers[n] ?? n) ?? 0 : 0;
+  }
+  draft.item = displayName(match[1]!);
+}
+
 class SmartEntryEngine {
   SmartEntryEngine({DateTime Function()? clock})
     : clock = clock ?? DateTime.now;
@@ -184,7 +227,7 @@ class SmartEntryEngine {
       );
       final d = SmartDraft(s, languageOf(raw), now, currencyOf(s, currency));
       final cleaned = resolveDates(d, now);
-      d.minor = amountOf(cleaned);
+      _readValue(cleaned, d);
       d.person = personOf(cleaned);
       if (cleaned.contains(' aur ') &&
           !RegExp(r'\b(shared|split|equally)\b').hasMatch(cleaned)) {
@@ -222,13 +265,6 @@ class SmartEntryEngine {
         d.blocked = true;
       }
       if (d.blocked) return d;
-      if (d.minor == null &&
-          !RegExp(r'\d|\b(rs|money|cash|udhar)\b').hasMatch(cleaned)) {
-        final item = RegExp(
-          r'\b(laptop|book|phone|bike|car|charger|camera|watch|pen|mobile|کتاب|موبائل|گاڑی|فون)\b|کتاب|موبائل|گاڑی|فون',
-        ).firstMatch(cleaned)?[0];
-        d.item = displayName(item ?? '');
-      }
       d.intent = classify(cleaned, d);
       if (d.personal) {
         d.person = '';
