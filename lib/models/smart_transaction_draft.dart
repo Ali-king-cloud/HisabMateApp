@@ -27,6 +27,7 @@ class SmartDraft {
   String person = '', item = '', currency, category = 'Other';
   Intent intent = Intent.unknown;
   int? minor;
+  int quantity = 1;
   List<String> people = [];
   final reasons = <String>[];
   int? relatedTo;
@@ -57,6 +58,9 @@ class SmartDraft {
       return 'Who was involved?';
     }
     if (intent.item && item.trim().isEmpty) return 'Which item?';
+    if (intent.item && (quantity < 1 || quantity > 999999)) {
+      return 'How many items? Enter a positive whole number up to 999999.';
+    }
     if (!intent.item && minor == null) {
       return 'Enter one positive amount with up to two decimals.';
     }

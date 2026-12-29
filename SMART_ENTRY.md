@@ -68,11 +68,11 @@ Amounts include 5k, Rs. 5,000, PKR 4500, 1.5 lakh, sawa lakh, dedh lakh, dhai ha
 
 ## Voice setup and privacy
 
-On Android, if the network is connected but Groq is unavailable, select **Use Android online speech** and tap the microphone. This lets the system speech provider use its default language and send audio for recognition. The setting starts off each time the assistant opens. Leave it unchecked to request on-device recognition. If Android reports no matching installed language, the app tries the system default.
+See the [Android functional testing guide](AI_ASSISTANT_TESTING.md) for the private APK that calls Groq, Gemini and OpenRouter directly. The Firebase Functions setup below applies to ordinary builds.
 
-Run `flutter pub get` and rebuild the native app. Android declares microphone access and recognition service discovery. iOS and macOS include speech and microphone purpose strings. macOS also declares audio input. The local speech adapter requests on-device recognition using the system language (English or Urdu) when the platform has that locale and speech pack. Online voice is sent to Groq only after the authenticated service preflight succeeds. Offline recognition is platform-provided, not bundled; use typed input when local recognition is unavailable. The app retains no audio files. Cancel restores the text before recording.
+On Android, select **Voice settings** to choose Urdu, Hindi or English. **Prefer device speech** skips cloud audio capture. Leave **Use Android online speech** unchecked to request on-device recognition from the platform. The selected language pack must be installed for offline use. If Android provides no list of supported locales, the app still requests your chosen language. Typing is available when speech fails. The app retains no audio files. Cancel restores the text before recording.
 
-## Online assistant and local setup
+## Firebase assistant and local development server
 
 The dark green **AI Assistant** button sits above the original + action. Speech routing is automatic: when a network is available, the app makes an authenticated `/assistantStatus` preflight against Groq before recording. Only if the function is deployed, the API key is accepted and `whisper-large-v3-turbo` is listed does voice go to the transcription endpoint. If preflight or transcription fails, it requests the platform's on-device recognizer and asks the user to repeat the phrase. With no network, it requests on-device recognition using the device's English or Urdu locale when available. It does not bundle Vosk, sherpa-onnx or Whisper models, and does not promise offline recognition on Flutter Web or platforms without a usable local speech pack. Typing remains available everywhere. No OpenRouter dependency is needed.
 

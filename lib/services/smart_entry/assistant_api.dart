@@ -14,7 +14,6 @@ abstract interface class AssistantApi {
 }
 
 /// Limit decoded bytes even if the server omits Content-Length.
-@visibleForTesting
 Future<Map<String, dynamic>> readAssistantResponse(
   http.StreamedResponse response,
 ) async {

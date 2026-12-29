@@ -1,4 +1,5 @@
 String languageOf(String s) {
+  if (RegExp(r'[\u0900-\u097F]').hasMatch(s)) return 'Hindi';
   if (RegExp('[ء-ی]').hasMatch(s)) {
     return RegExp('[a-zA-Z]').hasMatch(s) ? 'Mixed' : 'Urdu';
   }
@@ -11,6 +12,110 @@ String languageOf(String s) {
 }
 
 const words = {
+  'मैंने': 'maine',
+  'मैं': 'mein',
+  'ने': 'ne',
+  'मुझे': 'mujhe',
+  'मुझसे': 'mujhse',
+  'مجھ': 'mujh',
+  'مجھسے': 'mujhse',
+  'से': 'se',
+  'को': 'ko',
+  'के': 'ke',
+  'साथ': 'sath',
+  'और': 'aur',
+  'लिए': 'liye',
+  'लिये': 'liye',
+  'लिया': 'liye',
+  'ली': 'liye',
+  'दिया': 'diye',
+  'दिए': 'diye',
+  'दिये': 'diye',
+  'दी': 'diye',
+  'खर्च': 'kharch',
+  'ख़र्च': 'kharch',
+  'बराबर': 'equally',
+  'बांटो': 'split',
+  'बाँटो': 'split',
+  'बांट': 'split',
+  'स्प्लिट': 'split',
+  'डिनर': 'dinner',
+  'वापस': 'wapas',
+  'उधार': 'udhar',
+  'कर्ज': 'udhar',
+  'क़र्ज़': 'udhar',
+  'नहीं': 'nahi',
+  'नही': 'nahi',
+  'मत': 'nahi',
+  'ना': 'nahi',
+  'शायद': 'maybe',
+  'या': 'ya',
+  'कल': 'kal',
+  'आज': 'aaj',
+  'रुपए': 'rs',
+  'रुपये': 'rs',
+  'रुपया': 'rs',
+  'रुपयों': 'rs',
+  'पैसे': 'rs',
+  'एक': '1',
+  'दो': '2',
+  'तीन': '3',
+  'चार': '4',
+  'पांच': '5',
+  'पाँच': '5',
+  'छह': '6',
+  'सात': '7',
+  'आठ': '8',
+  'नौ': '9',
+  'दस': '10',
+  'सौ': 'hundred',
+  'हजार': 'hazar',
+  'हज़ार': 'hazar',
+  'लाख': 'lakh',
+  'sau': 'hundred',
+  'sou': 'hundred',
+  'panch': '5',
+  'chaar': '4',
+  'chhe': '6',
+  'saat': '7',
+  'aath': '8',
+  'nau': '9',
+  'das': '10',
+  'ruppees': 'rs',
+  'rupe': 'rs',
+  'rupye': 'rs',
+  'rupay': 'rs',
+  'پین': 'pen',
+  'قلم': 'pen',
+  'पेन': 'pen',
+  'पैन': 'pen',
+  'कलम': 'pen',
+  'किताब': 'book',
+  'फोन': 'phone',
+  'लैपटॉप': 'laptop',
+  'अली': 'ali',
+  'अहमद': 'ahmed',
+  'एह्मद': 'ahmed',
+  'مینے': 'maine',
+  'میںنے': 'maine',
+  'مین': 'mein',
+  'روپئے': 'rs',
+  'rupae': 'rs',
+  'rupey': 'rs',
+  'rupayeh': 'rs',
+  'پچاس': '50',
+  'پچیس': '25',
+  'بیس': '20',
+  'تیس': '30',
+  'बीस': '20',
+  'तीस': '30',
+  'पचास': '50',
+  'पच्चीस': '25',
+  'bees': '20',
+  'tees': '30',
+  'pachas': '50',
+  'pachaas': '50',
+  'ساتھ': 'sath',
   'آج': 'aaj',
   'کل': 'kal',
   'پرسوں': 'parson',
@@ -56,7 +161,6 @@ const words = {
   'پیسے': 'rs',
   'پیسہ': 'rs',
   'rupees': 'rs',
-  'rupay': 'rs',
   'rupaye': 'rs',
   'paise': 'rs',
   'paisay': 'rs',
@@ -106,7 +210,6 @@ const words = {
   'خرچ': 'kharch',
   'ہوئے': 'hue',
   'کے': 'ke',
-  'ساتھ': 'sath',
   'برابر': 'equally',
   'تقسیم': 'split',
   'ہفتوں': 'haftay',
@@ -118,23 +221,34 @@ const words = {
 };
 String normalize(String s) => s
     .toLowerCase()
-    .replaceAllMapped(
-      RegExp('[۰-۹٠-٩]'),
-      (m) => (m[0]!.codeUnitAt(0) % 16).toString(),
-    )
+    .replaceAllMapped(RegExp('[۰-۹٠-٩०-९]'), (m) {
+      final n = m[0]!.codeUnitAt(0);
+      return (n >= 0x966 ? n - 0x966 : n % 16).toString();
+    })
     .replaceAll('٬', ',')
     .replaceAll('٫', '.')
     .replaceAll('،', ',')
     .replaceAll('−', '-')
     .replaceAll(RegExp(r'\brs\.'), 'rs ')
     .replaceAllMapped(RegExp(r'([0-9])[,](?=\d{3}\b)'), (m) => m[1]!)
-    .replaceAll(RegExp(r'[,](?!\d)|[!۔]|[.](?!\d)'), ' ')
+    .replaceAll(RegExp(r'[,](?!\d)|[!۔।]|[.](?!\d)'), ' ')
     .replaceAll(RegExp(r'\s+'), ' ')
     .trim()
     .split(' ')
     .map((w) => words[w] ?? w)
     .join(' ')
-    .replaceAll('lap top', 'laptop');
+    .replaceAll('lap top', 'laptop')
+    .replaceAll(
+      RegExp(
+        r'\b(?:mein|main|mai|me) ne\b|\b(?:mene|mainay|menay|mne|mane|mainne)\b',
+      ),
+      'maine',
+    )
+    .replaceAll(RegExp(r'\bmujh se\b'), 'mujhse')
+    .replaceAll(RegExp(r'\bke saath\b'), 'ke sath')
+    .replaceAll(RegExp(r'(?<!\S)(?:usse|us se|اس se|उससे) (?=\S+ se )'), '')
+    .replaceAll(RegExp(r'\bso (?=(?:rs|udhar|liye|diye)\b)'), 'hundred')
+    .replaceAll(RegExp(r'\b(?:baanto|banto|baantna|bant|baant)\b'), 'split');
 
 const factors = {
   'k': 1000,
@@ -169,6 +283,10 @@ final amountPattern = RegExp(
   r'(?<![a-z0-9])(-?\d+(?:\.\d+)?|sawa|dedh|dhai|one|two|three|four|five|six|seven|eight|nine|ten|aik|ek|do|teen|char|paanch)(?:\s*(k|hazar|thousand|lakh|crore|hundred))?\b',
 );
 int? amountOf(String s, {bool field = false}) {
+  if (RegExp(r'\bhundred\b').hasMatch(s) &&
+      !amountPattern.allMatches(s).any((m) => m[2] == 'hundred')) {
+    s = s.replaceAll(RegExp(r'\bhundred\b'), '100');
+  }
   s = s.replaceAllMapped(
     RegExp(r'\b(rs|pkr|usd|eur|gbp)(?=\d)'),
     (m) => '${m[1]} ',

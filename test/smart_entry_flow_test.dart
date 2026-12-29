@@ -184,23 +184,29 @@ void main() {
           child: mui.ScaffoldMessenger(child: child!),
         ),
         home: mui.Scaffold(
-          body: SmartEntrySheet(
+          body: AssistantScreen(
             controller: c,
+            userName: 'Zain',
             orchestrator: TestSpeechOrchestrator(),
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(mui.TextField).first, text);
+    await tester.enterText(
+      find.byKey(const mui.ValueKey('assistant-composer')),
+      text,
+    );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Review'));
+    await tester.tap(find.byTooltip('Send'));
     await tester.pumpAndSettle();
     expect(c.writes, 0);
     return c;
   }
 
-  testWidgets('assistant defaults to a voice-first experience', (t) async {
+  testWidgets('assistant opens a conversation with voice and typing', (
+    t,
+  ) async {
     t.view.physicalSize = const mui.Size(390, 844);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.resetPhysicalSize);
@@ -216,7 +222,7 @@ void main() {
           child: mui.ScaffoldMessenger(child: child!),
         ),
         home: mui.Scaffold(
-          body: SmartEntrySheet(
+          body: AssistantScreen(
             controller: c,
             orchestrator: TestSpeechOrchestrator(),
           ),
@@ -225,10 +231,10 @@ void main() {
     );
     await t.pumpAndSettle();
     expect(find.text('AI Assistant'), findsOneWidget);
-    expect(find.text('Tap to speak'), findsOneWidget);
-    expect(find.textContaining('Try:'), findsOneWidget);
-    expect(find.text('Or type instead'), findsOneWidget);
-    expect(find.text('Prefer device'), findsNothing);
+    expect(find.byTooltip('Tap to speak'), findsOneWidget);
+    expect(find.text('My spending this month'), findsOneWidget);
+    expect(find.text('Database schema'), findsOneWidget);
+    expect(find.byTooltip('Send'), findsOneWidget);
     expect(find.text('English'), findsNothing);
     expect(find.text('اردو'), findsNothing);
     expect(find.byType(mui.SwitchListTile), findsNothing);
@@ -252,7 +258,7 @@ void main() {
           child: mui.ScaffoldMessenger(child: child!),
         ),
         home: mui.Scaffold(
-          body: SmartEntrySheet(
+          body: AssistantScreen(
             controller: controller,
             orchestrator: orchestrator,
           ),
@@ -260,12 +266,21 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    expect(find.text('Using phone speech · Groq unavailable'), findsOneWidget);
+    expect(find.textContaining('Groq unavailable ·'), findsOneWidget);
     await t.tap(find.byIcon(mui.Icons.mic_rounded));
     await t.pumpAndSettle();
     expect(orchestrator.deviceSpeechStarts, 1);
     expect(orchestrator.usedOnline, isFalse);
+    await t.tap(find.byTooltip('Voice settings'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Hindi'));
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.text('Use Android online speech'));
     await t.tap(find.text('Use Android online speech'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Apply'));
+    await t.pumpAndSettle();
+    expect(orchestrator.language, 'hi');
     await t.pumpAndSettle();
     await t.tap(find.byIcon(mui.Icons.mic_rounded));
     await t.pumpAndSettle();
@@ -287,7 +302,7 @@ void main() {
           child: mui.ScaffoldMessenger(child: child!),
         ),
         home: mui.Scaffold(
-          body: SmartEntrySheet(controller: c, orchestrator: orchestrator),
+          body: AssistantScreen(controller: c, orchestrator: orchestrator),
         ),
       ),
     );
@@ -296,7 +311,7 @@ void main() {
     await t.pump();
     c.preflight.complete(true);
     await t.pumpAndSettle();
-    expect(find.text('Offline · device speech if supported'), findsOneWidget);
+    expect(find.textContaining('Offline ·'), findsOneWidget);
     expect(find.text('Online · Groq voice ready'), findsNothing);
     await t.tap(find.byIcon(mui.Icons.mic_rounded));
     await t.pumpAndSettle();
@@ -345,7 +360,7 @@ void main() {
             textScaler: mui.TextScaler.linear(1.35),
           ),
           child: mui.Scaffold(
-            body: SmartEntrySheet(
+            body: AssistantScreen(
               controller: c,
               orchestrator: TestSpeechOrchestrator(),
             ),
@@ -354,10 +369,13 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    await t.enterText(find.byType(mui.TextField).first, 'Who owes me?');
+    await t.enterText(
+      find.byKey(const mui.ValueKey('assistant-composer')),
+      'Who owes me?',
+    );
     await t.pumpAndSettle();
-    await t.ensureVisible(find.text('Review'));
-    await t.tap(find.text('Review'));
+    await t.ensureVisible(find.byTooltip('Send'));
+    await t.tap(find.byTooltip('Send'));
     await t.pumpAndSettle();
     expect(find.text('Money owed to you'), findsOneWidget);
     expect(c.answer!.lines.first, contains('unavailable'));
@@ -392,21 +410,39 @@ void main() {
     t,
   ) async {
     final c = await render(t, 'Ahmed ko 500 diye');
-    final button = find.text('New entry or follow-up');
-    await t.ensureVisible(button);
-    await t.tap(button);
-    await t.pumpAndSettle();
     await t.enterText(
-      find.byType(mui.TextField).first,
+      find.byKey(const mui.ValueKey('assistant-composer')),
       'Nahi, 500 nahi 5000 diye thay.',
     );
     await t.pumpAndSettle();
-    await t.ensureVisible(find.text('Review'));
-    await t.tap(find.text('Review'));
+    await t.ensureVisible(find.byTooltip('Send'));
+    await t.tap(find.byTooltip('Send'));
     await t.pumpAndSettle();
     expect(c.preview.single.minor, 500000);
     expect(c.preview.single.person, 'Ahmed');
+    expect(find.text('Ahmed ko 500 diye'), findsOneWidget);
+    expect(find.textContaining('Not saved'), findsOneWidget);
     expect(c.writes, 0);
+  });
+  testWidgets('profile, direction and quantity survive item review', (t) async {
+    final c = await render(t, 'Maine Ahmed se ek pen liya');
+    expect(
+      find.textContaining('Zain borrowed 1 × Pen from Ahmed'),
+      findsOneWidget,
+    );
+    await t.ensureVisible(find.text('Edit details'));
+    await t.tap(find.text('Edit details'));
+    await t.pumpAndSettle();
+    final count = find.byKey(const mui.ValueKey('Quantity'));
+    await t.ensureVisible(count);
+    await t.enterText(count, '3');
+    await t.pumpAndSettle();
+    expect(c.reviews.single.d.quantity, 3);
+    expect(c.writes, 0);
+    c.accountChanged('other');
+    await t.pumpAndSettle();
+    expect(find.textContaining('Zain'), findsNothing);
+    expect(find.textContaining('Ahmed'), findsNothing);
   });
   testWidgets('negation cannot be confirmed', (t) async {
     await render(t, 'علی نے پیسے نہیں دیے');

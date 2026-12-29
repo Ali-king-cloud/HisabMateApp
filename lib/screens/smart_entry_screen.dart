@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kIsWeb, TargetPlatform;
 
 import '../services/smart_entry/voice_capture.dart';
+import '../services/smart_entry/direct_assistant.dart';
+import '../database/local_database.dart';
 
 import 'package:get/get.dart';
 
@@ -24,7 +26,7 @@ const forest = Color(0xff113E31),
     warm = Color(0xffF6F7F2),
     ink = Color(0xff172922),
     muted = Color(0xff64736C),
-    amber = Color(0xffB7791F),
+    amber = Color(0xff865311),
     red = Color(0xffC2413A);
 const gap = SizedBox(height: 12);
 String money(int n) => '${n ~/ 100}.${(n % 100).toString().padLeft(2, '0')}';
@@ -34,37 +36,54 @@ TextDirection direction(String s) => RegExp(r'^[^a-zA-Zء-ی]*[ء-ی]').hasMatch
     ? TextDirection.rtl
     : TextDirection.ltr;
 
-Future<void> openSmartEntry(BuildContext context, String currency) {
+Future<void> openSmartEntry(
+  BuildContext context,
+  String currency, {
+  String userName = 'You',
+}) {
   final controller = SmartEntryController(currency);
-  return showModalBottomSheet<void>(
-    context: context,
-    useSafeArea: true,
-    isScrollControlled: true,
-    backgroundColor: warm,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+  return Navigator.push<void>(
+    context,
+    MaterialPageRoute(
+      builder: (_) =>
+          AssistantScreen(controller: controller, userName: userName),
     ),
-    builder: (_) => SmartEntrySheet(controller: controller),
   );
 }
 
-class SmartEntrySheet extends StatefulWidget {
-  const SmartEntrySheet({
+class AssistantScreen extends StatefulWidget {
+  const AssistantScreen({
     super.key,
     required this.controller,
     this.orchestrator,
+    this.userName = 'You',
   });
   final SmartEntryController controller;
   final SpeechOrchestrator? orchestrator;
+  final String userName;
   @override
-  State<SmartEntrySheet> createState() => _SheetState();
+  State<AssistantScreen> createState() => _AssistantScreenState();
 }
 
-class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
+class _AssistantScreenState extends State<AssistantScreen>
+    with WidgetsBindingObserver {
   final input = TextEditingController();
   final speech = SpeechService.instance;
   late final SpeechOrchestrator orchestrator;
   String before = '';
+  String current = '';
+  final latest = GlobalKey();
+  final history = <({String prompt, String reply})>[];
+  bool deviceOnly = false;
+  bool loadingSettings = false;
+  DirectAssistant? get provider => c.directClient;
+  bool get useCloud => online && !deviceOnly;
+  bool get busy =>
+      loadingSettings ||
+      c.processing ||
+      c.transcribing ||
+      stopping ||
+      c.reviews.any((r) => r.saving);
   int _connectionEpoch = 0;
   int _voiceEpoch = 0;
   bool networkConnected = false;
@@ -79,14 +98,66 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
   String? recordingError;
   bool get listening => capture != null || speech.active;
 
+  Future<void> restoreSettings() async {
+    final client = provider;
+    if (client != null) {
+      loadingSettings = true;
+      try {
+        final saved = await DatabaseHelper.instance.assistantSettings(c.uid);
+        if (!mounted || c.expired) return;
+        if (saved != null) {
+          c.setProviders(
+            ChatProvider.values.byName(saved['chat'] as String),
+            VoiceProvider.values.byName(saved['voice'] as String),
+            saved['reports'] == 1,
+          );
+          deviceOnly = saved['device'] == 1;
+          if (const ['en', 'ur', 'hi'].contains(saved['language'])) {
+            orchestrator.language = saved['language'] as String;
+          }
+        }
+      } catch (_) {
+        if (!mounted || c.expired) return;
+        c.shareReports = false;
+        recordingError = 'Could not load preferences. Report sharing is off.';
+      }
+      if (!mounted || c.expired) return;
+      setState(() => loadingSettings = false);
+    }
+    await checkConnection();
+  }
+
+  Future<void> rememberSettings() async {
+    if (c.expired || !mounted) return;
+    final client = provider;
+    if (client == null) return;
+    try {
+      await DatabaseHelper.instance.saveAssistantSettings(
+        c.uid,
+        chat: client.chat.name,
+        voice: client.voice.name,
+        reports: c.shareReports,
+        device: deviceOnly,
+        language: orchestrator.language,
+      );
+    } catch (_) {
+      if (mounted && !c.expired) {
+        setState(() => recordingError = 'Settings apply to this chat only.');
+      }
+    }
+  }
+
   Future<void> checkConnection() async {
     final epoch = ++_connectionEpoch;
     try {
       final connected = await orchestrator.networkConnected();
-      final voiceReady = connected && await c.cloudVoiceAvailable();
-      if (!mounted || epoch != _connectionEpoch) return;
+      if (!mounted || epoch != _connectionEpoch || c.expired) return;
+      // Text interpretation does not depend on the voice availability check.
+      setState(() => networkConnected = connected);
+      final voiceReady =
+          connected && !deviceOnly && await c.cloudVoiceAvailable();
+      if (!mounted || epoch != _connectionEpoch || c.expired) return;
       setState(() {
-        networkConnected = connected;
         online = voiceReady;
         connectionKnown = true;
         connectionFailed = false;
@@ -110,8 +181,10 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
   }
 
   void startDeviceSpeech() {
+    final epoch = ++_voiceEpoch;
     unawaited(
       orchestrator.startDeviceSpeech((text) {
+        if (!mounted || c.expired || epoch != _voiceEpoch) return;
         c.original = text;
         fill(text);
       }, allowOnline: networkConnected && allowAndroidOnline),
@@ -119,7 +192,7 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
   }
 
   Future<void> microphone() async {
-    if (stopping) {
+    if (stopping || c.expired) {
       return;
     }
     if (speech.active) {
@@ -138,7 +211,7 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
       });
       return;
     }
-    if (!online) {
+    if (!useCloud) {
       recordingError = null;
       startDeviceSpeech();
       return;
@@ -183,7 +256,7 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
     final device = capture;
     if (device == null) return;
     await device.dispose();
-    if (!mounted) return;
+    if (!mounted || c.expired || capture != device) return;
     setState(() {
       capture = null;
       recordingError = 'Cloud audio capture failed. Switching to device speech; please repeat the phrase.';
@@ -200,17 +273,20 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
     final epoch = ++_voiceEpoch;
     try {
       final pcm = await device.finish();
-      if (!mounted || device != capture || epoch != _voiceEpoch) {
+      if (!mounted || c.expired || device != capture || epoch != _voiceEpoch) {
         pcm.fillRange(0, pcm.length, 0);
         return;
       }
       setState(() => capture = null);
       await device.dispose();
-      if (!mounted || epoch != _voiceEpoch) {
+      if (!mounted || c.expired || epoch != _voiceEpoch) {
         pcm.fillRange(0, pcm.length, 0);
         return;
       }
-      final text = await c.transcribe(pcm, 'auto');
+      final text = await c.transcribe(
+        pcm,
+        c.directTesting ? orchestrator.language : 'auto',
+      );
       if (text != null && mounted && epoch == _voiceEpoch) {
         fill(text);
       } else if (mounted && epoch == _voiceEpoch && c.transcriptionFailed) {
@@ -253,10 +329,10 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
     orchestrator = widget.orchestrator ?? SpeechOrchestrator();
     WidgetsBinding.instance.addObserver(this);
     speech.addListener(changed);
-    unawaited(checkConnection());
+    unawaited(restoreSettings());
     networkSubscription = orchestrator.networkChanges.listen(
       (connected) {
-        if (!mounted) return;
+        if (!mounted || loadingSettings) return;
         if (connected) {
           setState(() => connectionKnown = false);
           unawaited(checkConnection());
@@ -318,68 +394,370 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
   }
 
   void fill(String s) {
-    if (!mounted) return;
+    if (!mounted || c.expired) return;
     input.value = TextEditingValue(
       text: s,
       selection: TextSelection.collapsed(offset: s.length),
     );
-    c.inputChanged();
   }
 
-  void submit() {
+  void submit([String? prompt]) {
+    final text = (prompt ?? input.text).trim();
+    if (text.isEmpty || busy || listening || c.expired) return;
     FocusScope.of(context).unfocus();
-    if (!listening) {
-      c.reviewInput(input.text, online: networkConnected);
+    if (current.isNotEmpty) {
+      // Freeze old turns as text. Only the current review can submit a write.
+      final answer = c.answer;
+      final reply = [
+        if (answer != null) ...[
+          answer.title,
+          ...answer.lines.take(5),
+          if (answer.lines.length > 5) 'Ask again for the full list.',
+        ],
+        for (final review in c.reviews)
+          '${review.saved ? 'Saved locally' : 'Not saved'} · ${review.d.intent.label}\n${_description(review.d, widget.userName)}',
+      ].join('\n');
+      if (history.length >= 30) history.removeAt(0);
+      history.add((
+        prompt: current,
+        reply: reply.isEmpty ? 'Cancelled' : reply,
+      ));
     }
+    setState(() {
+      current = text;
+      recordingError = null;
+      input.clear();
+    });
+    unawaited(c.reviewInput(text, online: networkConnected));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = latest.currentContext;
+      if (mounted && target != null) Scrollable.ensureVisible(target);
+    });
   }
 
-  @override
-  Widget build(BuildContext context) => GetBuilder<SmartEntryController>(
-    init: c,
-    global: false,
-    builder: (_) {
-      if (c.expired) {
-        return const SafeArea(
-          child: ListTile(title: Text('Account changed. Reopen Smart Entry.')),
-        );
-      }
-      final busy =
-          c.processing || c.transcribing || c.reviews.any((r) => r.saving);
-      final ready = c.reviews.isNotEmpty;
-      return AnimatedPadding(
-        duration: const Duration(milliseconds: 160),
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
+  Future<void> voiceOptions() async {
+    final options =
+        await showDialog<
+          ({
+            String language,
+            bool local,
+            bool network,
+            bool all,
+            ChatProvider chat,
+            VoiceProvider voice,
+            bool reports,
+          })
+        >(
+          context: context,
+          builder: (dialogContext) {
+            var language = orchestrator.language;
+            var local = deviceOnly;
+            var network = allowAndroidOnline;
+            var all = c.testAllEntries;
+            var chat = provider?.chat ?? ChatProvider.auto;
+            var voice = provider?.voice ?? VoiceProvider.groq;
+            var reports = c.shareReports;
+            return StatefulBuilder(
+              builder: (_, update) => AlertDialog(
+                scrollable: true,
+                title: Text(
+                  c.directTesting ? 'AI & voice settings' : 'Voice settings',
+                ),
+                content: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Expanded(
+                    if (c.directTesting) ...[
+                      const Text(
+                        'Chat provider',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      Wrap(
+                        spacing: 6,
+                        children: [
+                          for (final choice in ChatProvider.values)
+                            ChoiceChip(
+                              label: Text(choice.label),
+                              selected: chat == choice,
+                              onSelected: (_) => update(() => chat = choice),
+                            ),
+                        ],
+                      ),
+                      Text(
+                        chat == ChatProvider.auto
+                            ? 'Auto tries Groq, then Gemini and OpenRouter on temporary errors.'
+                            : 'Only ${chat.label} receives online text. If unavailable, local results stay visible.',
+                      ),
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Use my records for answers'),
+                        subtitle: const Text(
+                          'Sends your question and matching report details, including names and amounts, to the chat provider. Turn off for local reports.',
+                        ),
+                        value: reports,
+                        onChanged: (v) => update(() => reports = v == true),
+                      ),
+                      const Text(
+                        'Voice provider',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      Wrap(
+                        spacing: 6,
+                        children: [
+                          for (final choice in VoiceProvider.values)
+                            ChoiceChip(
+                              label: Text(choice.label),
+                              selected: !local && voice == choice,
+                              onSelected: (_) => update(() {
+                                voice = choice;
+                                local = false;
+                              }),
+                            ),
+                          ChoiceChip(
+                            label: const Text('Device'),
+                            selected: local,
+                            onSelected: (_) => update(() => local = true),
+                          ),
+                        ],
+                      ),
+                      gap,
+                    ],
+                    Text(
+                      c.directTesting ? 'Speech language' : 'Device language',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    Wrap(
+                      spacing: 6,
+                      children: [
+                        for (final code in const {
+                          'ur': 'Urdu',
+                          'hi': 'Hindi',
+                          'en': 'English',
+                        }.entries)
+                          ChoiceChip(
+                            label: Text(code.value),
+                            selected: language == code.key,
+                            onSelected: (_) =>
+                                update(() => language = code.key),
+                          ),
+                      ],
+                    ),
+                    gap,
+                    const Text(
+                      'Offline recognition needs a language pack on your device.',
+                    ),
+                    if (!c.directTesting)
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: local,
+                        onChanged: (v) => update(() => local = v == true),
+                        title: const Text('Prefer device speech'),
+                        subtitle: const Text(
+                          'Otherwise, Groq transcribes your audio when available.',
+                        ),
+                      ),
+                    if (c.directTesting)
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: all,
+                        onChanged: (v) => update(() => all = v == true),
+                        title: const Text(
+                          'Also send clear entries for AI review',
+                        ),
+                        subtitle: const Text(
+                          'Turn off to review clear transactions locally.',
+                        ),
+                      ),
+                    if (!kIsWeb &&
+                        defaultTargetPlatform == TargetPlatform.android)
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: network,
+                        onChanged: (v) => update(() => network = v == true),
+                        title: const Text('Use Android online speech'),
+                        subtitle: const Text(
+                          'When connected, Android may send audio to your speech provider.',
+                        ),
+                      ),
+                  ],
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext),
+                    child: const Text('Cancel'),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext, (
+                      language: language,
+                      local: local,
+                      network: network,
+                      all: all,
+                      chat: chat,
+                      voice: voice,
+                      reports: reports,
+                    )),
+                    child: const Text('Apply'),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+    if (!mounted || c.expired || options == null) return;
+    if (c.directTesting) {
+      c.setProviders(options.chat, options.voice, options.reports);
+    }
+    setState(() {
+      orchestrator.language = options.language;
+      deviceOnly = options.local;
+      allowAndroidOnline = options.network;
+      if (c.directTesting) c.testAllEntries = options.all;
+    });
+    unawaited(rememberSettings());
+    setState(() => connectionKnown = false);
+    unawaited(checkConnection());
+  }
+
+  Widget header() => Row(
+    children: [
+      BackButton(onPressed: () => Navigator.maybePop(context)),
+      const CircleAvatar(
+        backgroundColor: forest,
+        foregroundColor: Colors.white,
+        child: Icon(Icons.auto_awesome_rounded, size: 21),
+      ),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'AI Assistant',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: forest,
+              ),
+            ),
+            ConnectionIndicator(
+              voiceName: provider?.voice.label ?? 'Groq',
+              networkConnected: networkConnected,
+              cloudAvailable: useCloud,
+              activeLocalSpeech: speech.active,
+              known: connectionKnown,
+              failed: connectionFailed,
+              deviceOnly: deviceOnly,
+              language: orchestrator.language,
+              allowAndroidOnline: allowAndroidOnline,
+            ),
+          ],
+        ),
+      ),
+      IconButton(
+        tooltip: c.directTesting ? 'AI & voice settings' : 'Voice settings',
+        onPressed: busy || listening ? null : voiceOptions,
+        icon: const Icon(Icons.tune_rounded),
+      ),
+    ],
+  );
+
+  Widget welcome() => Padding(
+    padding: const EdgeInsets.fromLTRB(2, 22, 2, 8),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          widget.userName == 'You' ? 'Hello!' : 'Hi, ${widget.userName}.',
+          style: const TextStyle(
+            fontSize: 29,
+            letterSpacing: -.7,
+            fontWeight: FontWeight.w700,
+            color: forest,
+          ),
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          'Ask about your records or tell me what happened. You’ll review every entry before it’s saved.',
+          style: TextStyle(fontSize: 16, height: 1.45, color: ink),
+        ),
+        const SizedBox(height: 28),
+        const Text(
+          'TRY ASKING',
+          style: TextStyle(
+            color: muted,
+            fontWeight: FontWeight.w700,
+            fontSize: 12,
+            letterSpacing: 1.3,
+          ),
+        ),
+        const SizedBox(height: 8),
+        for (final example in const [
+          (Icons.receipt_long_outlined, 'How much do I owe?'),
+          (Icons.account_balance_wallet_outlined, 'Who owes me?'),
+          (Icons.bar_chart_rounded, 'My spending this month'),
+          (Icons.groups_outlined, 'My groups'),
+          (Icons.storage_rounded, 'Database schema'),
+          (Icons.edit_note_rounded, 'Maine Ali se sau rupay liye'),
+        ])
+          Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: busy || listening ? null : () => submit(example.$2),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 56),
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                decoration: const BoxDecoration(
+                  border: Border(bottom: BorderSide(color: Color(0xffDCE4DC))),
+                ),
+                child: Row(
+                  children: [
+                    Icon(example.$1, color: emerald, size: 23),
+                    const SizedBox(width: 14),
+                    Expanded(
                       child: Text(
-                        'AI Assistant',
-                        style: TextStyle(
-                          fontSize: 23,
-                          fontWeight: FontWeight.bold,
+                        example.$2,
+                        style: const TextStyle(
                           color: forest,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
                     ),
-                    IconButton(
-                      tooltip: 'Close',
-                      onPressed: busy ? null : () => Navigator.pop(context),
-                      icon: const Icon(Icons.close),
+                    const SizedBox(width: 8),
+                    const Icon(
+                      Icons.north_east_rounded,
+                      size: 18,
+                      color: muted,
                     ),
                   ],
                 ),
-                if (c.warning != null)
-                  Text(c.warning!, style: const TextStyle(color: amber)),
+              ),
+            ),
+          ),
+        gap,
+        const Text(
+          'This chat clears when you leave. Saved records stay in your account.',
+          style: TextStyle(color: muted, fontSize: 13),
+        ),
+      ],
+    ),
+  );
+
+  Widget thread() {
+    final answer = c.answer;
+    return SingleChildScrollView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (c.warning != null)
+            Text(c.warning!, style: const TextStyle(color: amber)),
+          if (c.payments.isNotEmpty)
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: Text('${c.payments.length} pending locally'),
+              children: [
                 for (final w in c.payments)
                   ListTile(
                     contentPadding: EdgeInsets.zero,
@@ -424,253 +802,398 @@ class _SheetState extends State<SmartEntrySheet> with WidgetsBindingObserver {
                       child: const Text('Manage'),
                     ),
                   ),
-                if (!ready) ...[
-                  gap,
-                  VoiceAssistantHero(
-                    busy: busy,
-                    listening: listening,
-                    processing: c.processing,
-                    transcribing: c.transcribing,
-                    hasTranscript: input.text.trim().isNotEmpty,
-                    level: capture != null ? peak : speech.level,
-                    onPressed: busy || !connectionKnown ? null : microphone,
-                    onCancel: listening ? cancelVoice : null,
+              ],
+            ),
+          if (current.isEmpty) welcome(),
+          for (final turn in history) ...[
+            _Bubble(text: turn.prompt, outgoing: true),
+            _Bubble(text: turn.reply),
+          ],
+          if (current.isNotEmpty) ...[
+            _Bubble(key: latest, text: current, outgoing: true),
+            if (c.original != null && c.original != current)
+              ExpansionTile(
+                title: const Text('Original transcript'),
+                children: [
+                  SelectableText(
+                    c.original!,
+                    textDirection: direction(c.original!),
                   ),
-                  if (!kIsWeb &&
-                      defaultTargetPlatform == TargetPlatform.android &&
-                      networkConnected &&
-                      !online)
-                    CheckboxListTile(
-                      value: allowAndroidOnline,
-                      onChanged: busy || listening
-                          ? null
-                          : (value) => setState(
-                              () => allowAndroidOnline = value == true,
-                            ),
-                      title: const Text('Use Android online speech'),
-                      subtitle: const Text(
-                        'If the mic stops, enable this and tap again. Android may send audio to your speech provider.',
+                ],
+              ),
+            if (answer != null)
+              Container(
+                margin: const EdgeInsets.only(top: 10),
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      answer.title,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: forest,
                       ),
-                    ),
-                  if (c.processing && input.text.trim().isNotEmpty)
-                    Container(
-                      margin: const EdgeInsets.only(top: 12),
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: SelectableText(
-                        input.text,
-                        textDirection: direction(input.text),
-                      ),
-                    ),
-                  if (recordingError != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Text(
-                        recordingError!,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: red),
-                      ),
-                    ),
-                  if (speech.error != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Text(
-                        speech.error!,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: red),
-                      ),
-                    ),
-                  if (c.notice != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Text(
-                        c.notice!,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: amber),
-                      ),
-                    ),
-                  if (c.retryable && !busy)
-                    TextButton(
-                      onPressed: submit,
-                      child: const Text('Retry interpretation'),
-                    ),
-                  if (c.processing || c.transcribing) ...[
-                    gap,
-                    const LinearProgressIndicator(color: emerald),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed: () {
-                          if (c.transcribing || stopping) {
-                            cancelVoice();
-                          } else {
-                            c.cancelRequest();
-                          }
-                        },
-                        child: const Text('Cancel'),
-                      ),
-                    ),
-                  ],
-                  if (!listening && !busy) ...[
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Or type instead',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: muted,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    const Text(
-                      'Balance questions use loaded records. Voice may use Groq; unclear entries may use Gemini after Review.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: muted, fontSize: 12),
                     ),
                     gap,
-                    TextField(
-                      controller: input,
-                      minLines: 1,
-                      maxLines: 3,
-                      maxLength: 500,
-                      textDirection: direction(input.text),
-                      textInputAction: TextInputAction.done,
-                      onSubmitted: (_) => submit(),
-                      onChanged: (s) => c.inputChanged(),
-                      decoration: InputDecoration(
-                        hintText: 'Ask who owes you, or describe a payment…',
-                        counterText: '',
-                        filled: true,
-                        fillColor: Colors.white,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(16),
+                    if (c.explaining) const LinearProgressIndicator(),
+                    if (c.reportReply != null) ...[
+                      Text(
+                        '${c.reportProvider ?? "AI"} · Summary',
+                        style: const TextStyle(
+                          color: emerald,
+                          fontWeight: FontWeight.bold,
                         ),
                       ),
-                    ),
-                    if (input.text.isEmpty)
-                      Wrap(
-                        spacing: 6,
-                        children: [
-                          for (final example in [
-                            'Who owes me?',
-                            'My groups',
-                            'I lent Ahmed 500',
-                          ])
-                            ActionChip(
-                              label: Text(example),
-                              onPressed: () => fill(example),
-                            ),
-                        ],
+                      SelectableText(
+                        c.reportReply!,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          height: 1.4,
+                          color: ink,
+                        ),
                       ),
-                    if (c.original != null && c.original != input.text)
-                      ExpansionTile(
-                        title: const Text('Original transcript'),
-                        children: [
-                          SelectableText(
-                            c.original!,
-                            textDirection: direction(c.original!),
+                      const Divider(height: 24),
+                    ],
+                    for (final line in answer.lines)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: SelectableText(
+                          line,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            color: ink,
+                            height: 1.4,
+                            fontFeatures: [FontFeature.tabularFigures()],
                           ),
-                        ],
+                        ),
                       ),
-                    gap,
-                    primary(
-                      'Review',
-                      input.text.trim().isEmpty ? null : submit,
+                    for (final id in answer.choices)
+                      TextButton(
+                        onPressed: () => c.chooseContact(id),
+                        child: Text(id.isEmpty ? 'Unlinked records' : id),
+                      ),
+                    if (c.directTesting &&
+                        c.shareReports &&
+                        networkConnected &&
+                        !c.explaining &&
+                        answer.choices.isEmpty &&
+                        c.canExplain)
+                      TextButton.icon(
+                        icon: const Icon(Icons.refresh, size: 18),
+                        onPressed: busy || listening
+                            ? null
+                            : () => c.refreshReport(current),
+                        label: Text(
+                          'Ask ${provider?.chat.label ?? "AI"} again',
+                        ),
+                      ),
+                    const Text(
+                      'Read only · Records may be cached.',
+                      style: TextStyle(color: muted, fontSize: 12),
                     ),
                   ],
-                ],
-                if (c.answer case final answer?) ...[
-                  gap,
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            answer.title,
-                            style: const TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          for (final line in answer.lines)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 6),
-                              child: SelectableText(line),
-                            ),
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 6,
-                            children: [
-                              for (final id in answer.choices)
-                                ActionChip(
-                                  label: Text(
-                                    id.isEmpty ? 'Unlinked records' : id,
-                                  ),
-                                  onPressed: () => c.chooseContact(id),
-                                ),
-                              if (answer.choices.isEmpty)
-                                for (final prompt in [
-                                  'Who owes me?',
-                                  'How much do I owe?',
-                                  'Due next 7 days',
-                                  'Pending sync',
-                                ])
-                                  ActionChip(
-                                    label: Text(prompt),
-                                    onPressed: () {
-                                      fill(prompt);
-                                      submit();
-                                    },
-                                  ),
-                            ],
-                          ),
-                          Text(
-                            c.pendingLoaded
-                                ? '${c.payments.length} pending locally'
-                                : 'Queue status unavailable',
-                            style: const TextStyle(color: muted),
-                          ),
-                          const Text(
-                            'Based on loaded records, which may be cached. No changes made.',
-                            style: TextStyle(color: muted, fontSize: 12),
-                          ),
-                        ],
-                      ),
-                    ),
+                ),
+              ),
+            for (final r in c.reviews) ...[
+              gap,
+              ReviewCard(
+                key: ObjectKey(r),
+                review: r,
+                controller: c,
+                userName: widget.userName,
+              ),
+            ],
+            if (c.retryable && !busy)
+              TextButton(
+                onPressed: () =>
+                    c.reviewInput(current, online: networkConnected),
+                child: const Text('Retry interpretation'),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget composer() {
+    final voiceBusy = listening || c.transcribing || stopping;
+    final message = recordingError ?? speech.error ?? c.notice;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (message != null)
+            Text(message, style: const TextStyle(color: amber)),
+          if (voiceBusy || c.processing) ...[
+            LinearProgressIndicator(
+              value: listening ? (capture != null ? peak : speech.level) : null,
+              color: emerald,
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    listening
+                        ? 'Listening…'
+                        : c.processing
+                        ? 'Reading your entry…'
+                        : 'Transcribing…',
                   ),
-                ],
-                if (ready && !busy && !listening)
-                  TextButton.icon(
-                    onPressed: () => fill(''),
-                    icon: const Icon(Icons.add_comment_outlined),
-                    label: const Text('New entry or follow-up'),
-                  ),
-                if (ready && !listening)
-                  for (final r in c.reviews) ...[
-                    gap,
-                    ReviewCard(key: ObjectKey(r), review: r, controller: c),
-                  ],
-                const SizedBox(height: 16),
-                ConnectionIndicator(
-                  networkConnected: networkConnected,
-                  cloudAvailable: online,
-                  activeLocalSpeech: !online && speech.active,
-                  known: connectionKnown,
-                  failed: connectionFailed,
+                ),
+                TextButton(
+                  onPressed: voiceBusy
+                      ? cancelVoice
+                      : () {
+                          c.cancelRequest();
+                          fill(current);
+                        },
+                  child: const Text('Cancel'),
                 ),
               ],
             ),
+          ] else if (c.directTesting) ...[
+            Text(
+              c.testStatus,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: ink,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            if (current.isEmpty)
+              Text(
+                c.shareReports
+                    ? 'Online chat uses matching record details, including names and amounts. Manage sharing in AI settings.'
+                    : 'Finance reports stay local. Voice and transaction text use your chosen providers.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: muted, fontSize: 12),
+              ),
+            const SizedBox(height: 6),
+          ] else if (current.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: Text(
+                'Online, Groq may transcribe audio and Gemini may review unclear entries.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: muted, fontSize: 12),
+              ),
+            ),
+          Row(
+            children: [
+              IconButton(
+                tooltip: listening ? 'Stop recording' : 'Tap to speak',
+                onPressed: busy || !connectionKnown ? null : microphone,
+                icon: Icon(
+                  listening ? Icons.stop_circle_rounded : Icons.mic_rounded,
+                  color: listening ? red : emerald,
+                  size: 28,
+                ),
+              ),
+              Expanded(
+                child: ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: input,
+                  builder: (_, value, _) => TextField(
+                    key: const ValueKey('assistant-composer'),
+                    controller: input,
+                    minLines: 1,
+                    maxLines: 3,
+                    maxLength: 500,
+                    textInputAction: TextInputAction.send,
+                    textDirection: direction(value.text),
+                    readOnly: voiceBusy || busy,
+                    onSubmitted: (_) => submit(),
+                    decoration: InputDecoration(
+                      hintText: current.isEmpty ? 'Ask or record…' : 'Reply…',
+                      counterText: '',
+                      filled: true,
+                      fillColor: warm,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(24),
+                        borderSide: BorderSide.none,
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: input,
+                builder: (_, value, _) => IconButton.filled(
+                  tooltip: 'Send',
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                    backgroundColor: forest,
+                    foregroundColor: Colors.white,
+                    disabledBackgroundColor: const Color(0xffDFEAE3),
+                    disabledForegroundColor: muted,
+                  ),
+                  onPressed: busy || voiceBusy || value.text.trim().isEmpty
+                      ? null
+                      : () => submit(),
+                  icon: const Icon(Icons.arrow_upward_rounded),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => GetBuilder<SmartEntryController>(
+    init: c,
+    global: false,
+    builder: (_) {
+      if (c.expired) {
+        history.clear();
+        current = '';
+        before = '';
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          input.clear();
+          if (listening || stopping) cancelVoice();
+        });
+        return Scaffold(
+          appBar: AppBar(),
+          body: const SafeArea(
+            child: ListTile(
+              title: Text('Account changed. Reopen AI Assistant.'),
+            ),
+          ),
+        );
+      }
+      return Scaffold(
+        backgroundColor: Colors.white,
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (_, constraints) {
+              final compact = constraints.maxHeight < 350;
+              return Column(
+                children: [
+                  if (!compact)
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 720),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 9),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            header(),
+                            if (c.directTesting && !c.expired)
+                              TextButton.icon(
+                                onPressed: busy || listening
+                                    ? null
+                                    : voiceOptions,
+                                icon: const Icon(Icons.expand_more, size: 18),
+                                label: Text(
+                                  'Chat · ${provider?.chat.label ?? "Local"}     Voice · ${deviceOnly ? "Device" : provider?.voice.label ?? "Device"}',
+                                  style: const TextStyle(
+                                    color: forest,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  Expanded(
+                    child: ColoredBox(
+                      color: warm,
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 720),
+                          child: SizedBox.expand(child: thread()),
+                        ),
+                      ),
+                    ),
+                  ),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: 720,
+                      maxHeight: constraints.maxHeight * 0.55,
+                    ),
+                    child: SingleChildScrollView(child: composer()),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       );
     },
   );
+}
+
+class _Bubble extends StatelessWidget {
+  const _Bubble({super.key, required this.text, this.outgoing = false});
+  final String text;
+  final bool outgoing;
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: outgoing ? Alignment.centerRight : Alignment.centerLeft,
+    child: FractionallySizedBox(
+      widthFactor: .88,
+      child: Align(
+        alignment: outgoing ? Alignment.centerRight : Alignment.centerLeft,
+        child: Container(
+          margin: EdgeInsets.only(top: outgoing ? 18 : 8),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: outgoing ? const Color(0xffD9F2E5) : Colors.white,
+            borderRadius: BorderRadius.circular(18).copyWith(
+              bottomRight: Radius.circular(outgoing ? 3 : 18),
+              bottomLeft: Radius.circular(outgoing ? 18 : 3),
+            ),
+          ),
+          child: Text(
+            text,
+            textDirection: direction(text),
+            style: const TextStyle(color: ink, fontSize: 16, height: 1.35),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+String _description(SmartDraft d, String user) {
+  final value = d.intent.item
+      ? '${d.quantity} × ${d.item}'
+      : d.minor == null
+      ? ''
+      : '${d.currency} ${money(d.minor!)}';
+  if (d.blocked ||
+      value.isEmpty ||
+      d.person.isEmpty ||
+      d.intent == Intent.unknown) {
+    return [
+      if (d.person.isNotEmpty) d.person,
+      if (value.isNotEmpty) value,
+      if (d.personal || d.intent == Intent.shared) d.category,
+    ].join(' · ');
+  }
+  return switch (d.intent) {
+    Intent.lent || Intent.itemLent => '$user lent $value to ${d.person}',
+    Intent.borrowed ||
+    Intent.itemBorrowed => '$user borrowed $value from ${d.person}',
+    Intent.received => '${d.person} repaid $value to $user',
+    Intent.repaid => '$user repaid $value to ${d.person}',
+    _ => value,
+  };
 }
 
 Widget primary(String label, VoidCallback? action) => FilledButton(
@@ -683,245 +1206,48 @@ Widget primary(String label, VoidCallback? action) => FilledButton(
   child: Text(label),
 );
 
-class VoiceAssistantHero extends StatefulWidget {
-  const VoiceAssistantHero({
-    super.key,
-    required this.busy,
-    required this.listening,
-    required this.processing,
-    required this.transcribing,
-    required this.hasTranscript,
-    required this.level,
-    required this.onPressed,
-    required this.onCancel,
-  });
-
-  final bool busy;
-  final bool listening;
-  final bool processing;
-  final bool transcribing;
-  final bool hasTranscript;
-  final double level;
-  final VoidCallback? onPressed;
-  final VoidCallback? onCancel;
-
-  @override
-  State<VoiceAssistantHero> createState() => _VoiceAssistantHeroState();
-}
-
-class _VoiceAssistantHeroState extends State<VoiceAssistantHero>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _pulse = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1500),
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    _syncPulse();
-  }
-
-  @override
-  void didUpdateWidget(covariant VoiceAssistantHero oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.listening != widget.listening ||
-        oldWidget.processing != widget.processing ||
-        oldWidget.transcribing != widget.transcribing) {
-      _syncPulse();
-    }
-  }
-
-  void _syncPulse() {
-    if (widget.listening || widget.processing || widget.transcribing) {
-      _pulse.repeat();
-    } else {
-      _pulse
-        ..stop()
-        ..value = 0;
-    }
-  }
-
-  @override
-  void dispose() {
-    _pulse.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final title = widget.processing
-        ? 'Understanding your entry'
-        : widget.transcribing
-        ? 'Transcribing your voice'
-        : widget.listening
-        ? 'Listening'
-        : widget.hasTranscript
-        ? 'Review your words'
-        : 'Tap to speak';
-    final subtitle = widget.processing
-        ? 'Checking the details before review…'
-        : widget.transcribing
-        ? 'Your audio is being recognized securely.'
-        : widget.listening
-        ? 'Tap the microphone to finish'
-        : widget.hasTranscript
-        ? 'Edit the transcript or continue to review.'
-        : 'Try: “Ali se 2 hazar udhaar liye.”';
-
-    return Column(
-      children: [
-        const SizedBox(height: 8),
-        SizedBox(
-          width: 164,
-          height: 164,
-          child: AnimatedBuilder(
-            animation: _pulse,
-            builder: (context, child) {
-              final active =
-                  widget.listening || widget.processing || widget.transcribing;
-              return Stack(
-                alignment: Alignment.center,
-                children: [
-                  for (var ring = 0; ring < 3; ring++)
-                    Transform.scale(
-                      scale: active
-                          ? 0.88 + ((_pulse.value + ring / 3) % 1) * 0.38
-                          : 0.94 + ring * 0.09,
-                      child: Container(
-                        width: 104,
-                        height: 104,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: emerald.withValues(
-                              alpha: active
-                                  ? (0.18 - ring * 0.045)
-                                        .clamp(0.0, 1.0)
-                                        .toDouble()
-                                  : 0.08,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  child!,
-                ],
-              );
-            },
-            child: Material(
-              color: widget.onPressed == null ? muted : forest,
-              shape: const CircleBorder(),
-              elevation: 5,
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: widget.onPressed,
-                child: SizedBox(
-                  width: 82,
-                  height: 82,
-                  child: Icon(
-                    widget.listening ? Icons.stop_rounded : Icons.mic_rounded,
-                    color: Colors.white,
-                    size: 36,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-        Text(
-          title,
-          style: const TextStyle(
-            color: forest,
-            fontSize: 20,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          subtitle,
-          textAlign: TextAlign.center,
-          style: const TextStyle(color: muted, fontSize: 13),
-        ),
-        if (widget.listening) ...[
-          const SizedBox(height: 10),
-          AudioWaveform(level: widget.level),
-          if (widget.onCancel != null)
-            TextButton(onPressed: widget.onCancel, child: const Text('Cancel')),
-        ] else if (widget.busy) ...[
-          const SizedBox(height: 10),
-          SizedBox(
-            width: 30,
-            height: 30,
-            child: CircularProgressIndicator(
-              strokeWidth: 3,
-              color: emerald.withValues(alpha: 0.8),
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-class AudioWaveform extends StatelessWidget {
-  const AudioWaveform({super.key, required this.level});
-  final double level;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    height: 24,
-    child: Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        for (var i = 0; i < 9; i++)
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 130),
-            width: 4,
-            height:
-                4.0 +
-                (level.clamp(0.0, 1.0) * (8 - (i - 4).abs()).clamp(1, 8))
-                    .toDouble(),
-            margin: const EdgeInsets.symmetric(horizontal: 3),
-            decoration: BoxDecoration(
-              color: emerald.withValues(alpha: 0.72),
-              borderRadius: BorderRadius.circular(4),
-            ),
-          ),
-      ],
-    ),
-  );
-}
-
 class ConnectionIndicator extends StatelessWidget {
   const ConnectionIndicator({
     super.key,
+    this.voiceName = 'Groq',
     required this.networkConnected,
     required this.cloudAvailable,
     required this.activeLocalSpeech,
     required this.known,
     required this.failed,
+    required this.deviceOnly,
+    required this.language,
+    required this.allowAndroidOnline,
   });
 
   final bool networkConnected;
   final bool cloudAvailable;
   final bool activeLocalSpeech;
   final bool known;
-  final bool failed;
+  final bool failed, deviceOnly, allowAndroidOnline;
+  final String language;
+  final String voiceName;
 
   @override
   Widget build(BuildContext context) {
+    final locale =
+        const {'ur': 'Urdu', 'hi': 'Hindi', 'en': 'English'}[language] ??
+        language;
     final label = failed
-        ? 'Connection unknown · device speech if supported'
+        ? 'Device speech · $locale'
         : !known
         ? 'Checking connection'
         : activeLocalSpeech
         ? 'Device speech active'
         : !networkConnected
-        ? 'Offline · device speech if supported'
+        ? 'Offline · $locale'
         : cloudAvailable
-        ? 'Online · Groq voice ready'
-        : 'Using phone speech · Groq unavailable';
+        ? 'Online · $voiceName voice ready · $locale'
+        : allowAndroidOnline
+        ? 'Android online · $locale'
+        : deviceOnly
+        ? 'Device · $locale'
+        : '$voiceName unavailable · $locale';
     final color = !known
         ? muted
         : cloudAvailable && !failed
@@ -929,7 +1255,7 @@ class ConnectionIndicator extends StatelessWidget {
         : amber;
 
     return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
+      mainAxisAlignment: MainAxisAlignment.start,
       children: [
         Container(
           width: 7,
@@ -940,7 +1266,7 @@ class ConnectionIndicator extends StatelessWidget {
         Flexible(
           child: Text(
             label,
-            textAlign: TextAlign.center,
+            textAlign: TextAlign.start,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(color: color, fontSize: 12),
@@ -952,8 +1278,14 @@ class ConnectionIndicator extends StatelessWidget {
 }
 
 class ReviewCard extends StatefulWidget {
-  const ReviewCard({super.key, required this.review, required this.controller});
+  const ReviewCard({
+    super.key,
+    required this.review,
+    required this.controller,
+    required this.userName,
+  });
   final Review review;
+  final String userName;
   final SmartEntryController controller;
   @override
   State<ReviewCard> createState() => _ReviewState();
@@ -1031,14 +1363,7 @@ class _ReviewState extends State<ReviewCard> {
         ((d.intent.loan || d.intent.item) && c.matches(d.person).length > 1);
     final problem = c.validate(r);
     final options = matchingDebts(d, c.debts);
-    final summary = [
-      if (d.person.isNotEmpty) d.person,
-      if (d.intent.item)
-        d.item
-      else if (d.minor != null)
-        '${d.currency} ${money(d.minor!)}',
-      if (shared || d.personal) d.category,
-    ].join('  ·  ');
+    final summary = _description(d, widget.userName);
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -1067,6 +1392,7 @@ class _ReviewState extends State<ReviewCard> {
                 summary,
                 style: const TextStyle(
                   fontSize: 21,
+                  fontFeatures: [FontFeature.tabularFigures()],
                   fontWeight: FontWeight.w600,
                   color: ink,
                 ),
@@ -1212,9 +1538,14 @@ class _ReviewState extends State<ReviewCard> {
                         ),
                     ],
                   ),
-                if (d.intent.item)
-                  field('Item', d.item, (s) => d.item = s)
-                else ...[
+                if (d.intent.item) ...[
+                  field('Item', d.item, (s) => d.item = s),
+                  field(
+                    'Quantity',
+                    d.quantity.toString(),
+                    (s) => d.quantity = int.tryParse(s.trim()) ?? 0,
+                  ),
+                ] else ...[
                   field(
                     'Amount',
                     d.minor == null ? '' : money(d.minor!),

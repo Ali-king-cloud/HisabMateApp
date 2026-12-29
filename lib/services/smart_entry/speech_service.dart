@@ -1,5 +1,27 @@
+import 'dart:async';
+
 import 'package:speech_to_text/speech_to_text.dart';
 import 'package:flutter/foundation.dart';
+
+String recognitionLocale(String language, Iterable<String> available) {
+  final preferred = switch (language) {
+    'ur' => 'ur-PK',
+    'hi' => 'hi-IN',
+    _ => 'en-US',
+  };
+  final matching = available.where(
+    (id) => id.toLowerCase().split(RegExp('[-_]')).first == language,
+  );
+  return matching
+          .where(
+            (id) =>
+                id.replaceAll('_', '-').toLowerCase() ==
+                preferred.toLowerCase(),
+          )
+          .firstOrNull ??
+      matching.firstOrNull ??
+      preferred;
+}
 
 class SpeechService extends ChangeNotifier {
   // The plugin retains initialization callbacks for the process lifetime.
@@ -10,8 +32,10 @@ class SpeechService extends ChangeNotifier {
   double level = 0;
   String? error;
   int _session = 0;
+  Timer? _finalWait;
   void _finish([String? reason]) {
     if (!active) return;
+    _finalWait?.cancel();
     active = false;
     error = reason;
     level = 0;
@@ -58,19 +82,18 @@ class SpeechService extends ChangeNotifier {
         );
         return;
       }
-      // Android can recognize speech even when it reports no installed locales.
-      // Let the system pick its configured language for network recognition.
-      final locales = online ? <LocaleName>[] : await _speech.locales();
+      // Several Android services recognize a language but never list locales.
+      var locales = <LocaleName>[];
+      try {
+        locales = await _speech.locales().timeout(const Duration(seconds: 2));
+      } catch (_) {
+        // Use the selected language tag even if discovery fails.
+      }
       if (id != _session || !active) return;
-      final choices = locales
-          .map((l) => l.localeId)
-          .where((s) => s.toLowerCase().startsWith(language))
-          .toList();
-      final locale =
-          choices
-              .where((s) => s.replaceAll('-', '_') == '${language}_PK')
-              .firstOrNull ??
-          choices.firstOrNull;
+      final locale = recognitionLocale(
+        language,
+        locales.map((l) => l.localeId),
+      );
       await _speech.listen(
         listenOptions: SpeechListenOptions(
           localeId: locale,
@@ -98,6 +121,7 @@ class SpeechService extends ChangeNotifier {
   }
 
   Future<void> end({bool cancel = false}) async {
+    final id = _session;
     if (cancel) {
       _session++;
       _finish();
@@ -107,10 +131,16 @@ class SpeechService extends ChangeNotifier {
         await _speech.cancel();
       } else {
         await _speech.stop();
+        // Android can deliver the corrected final words after stop returns.
+        if (id == _session && active) {
+          _finalWait?.cancel();
+          _finalWait = Timer(const Duration(seconds: 2), () {
+            if (id == _session) _finish();
+          });
+        }
       }
     } catch (_) {
-      _finish('Speech stopped. Check the text.');
+      if (id == _session) _finish('Speech stopped. Check the text.');
     }
-    if (!cancel) _finish();
   }
 }

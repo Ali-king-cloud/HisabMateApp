@@ -40,6 +40,8 @@ app.*.symbols
 app.*.map.json
 
 # Android Studio will place build artifacts here
+*.apk
+*.aab
 /android/app/debug
 /android/app/profile
 /android/app/release
@@ -57,6 +59,7 @@ ui-debug.log
 # Environment and secret files
 .env
 .env.*
+.secret.local
 *.key
 *.p12
 service-account*.json

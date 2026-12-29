@@ -116,6 +116,7 @@ class Review {
       d.category.trim().toLowerCase(),
     if (contact != null) contact,
     d.item.trim().toLowerCase(),
+    if (d.intent.item && d.quantity != 1) d.quantity,
     d.minor,
     d.currency,
     d.date.year,

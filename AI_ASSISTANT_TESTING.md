@@ -1,16 +1,71 @@
-# Smart Entry — intelligent assistant testing candidate
+# HisabMate Android assistant testing
+
+## Private test build
+
+Open **Home → AI Assistant** while signed in. The chat lasts until the screen
+closes or the account changes. Check the direction and amount or quantity
+before tapping **Confirm & Save**. Only the latest turn has active controls.
+
+Build from the project copy on the drive with space. Pass the original ENV
+path with `-EnvFile` when building from a separate directory.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tool\build_android_test.ps1 -EnvFile .\.env -Universal
+```
+
+The helper accepts GROQ_API_KEY, GEMINI_API_KEY and OPENROUTER_API_KEY,
+including the existing spellings with spaces and mixed case. It passes only
+those three values to Flutter at compile time. Keep the APK, build directory
+and build logs private. Anyone with this APK could recover the keys.
+Use a normal build without the direct test flag for the Firebase Functions path.
+
+Tap the provider names under **AI Assistant** or the settings icon. Choose
+**Gemini**, **Groq**, **OpenRouter** or **Auto** for chat, then tap **Apply**.
+Gemini is the initial choice. A named provider keeps text with that provider.
+Auto tries Groq first and may send the same request to Gemini and then
+OpenRouter after a temporary error. OpenRouter uses its free model router.
+Clear entries can be reviewed locally by disabling **Also send clear entries
+for AI review**. Check the draft if the selected service is unavailable.
+
+Choose **Gemini** (default), **Groq** or **Device** independently for speech.
+The language defaults to Urdu unless the device uses Hindi. Check the transcript
+before sending. Android online speech requires a separate opt-in. The app
+remembers the provider choices, speech language and report sharing per account
+on this device. Use synthetic data when testing.
+
+**Use my records for answers** starts enabled. The selected chat provider
+receives the question and matching report details including names, amounts,
+currencies and due dates where relevant. This is a bounded report calculated
+from the signed-in account. Debt reports include totals over all matching
+balances and up to 30 individual debts. A report may reflect cached data.
+The assistant uses references to the report to display figures and shows the
+underlying report even when the AI is unavailable. Unknown question wording
+can be sent for read-only classification. Schema and pending-sync reports stay
+local. Disable sharing for local reports. The voice provider still receives
+recordings if you choose cloud speech.
+
+The universal output is `build/app/outputs/flutter-apk/app-release.apk`.
+It includes all three supported Android architectures. Version 1.1.2 uses
+code 4004 so it can update 1.1.1 and the earlier split builds.
+Omit `-Universal` to generate separate APKs. Choose arm64-v8a
+for a 64-bit ARM phone, armeabi-v7a for a 32-bit ARM phone, or x86_64
+for a compatible Intel or AMD Android environment. The project currently
+signs release-mode test APKs with the development keystore. Avoid uninstalling
+the old app while any data is still waiting to sync.
 
 The assistant now routes supported financial questions to a deterministic
 read-only service before the existing transaction classifier. Transaction
 interpretation, optional cloud suggestions, editable drafts and explicit
 confirmation remain separate. No Firebase Functions deployment is necessary.
 
-## Try these in Smart Entry (type or speak, then Review)
+## Try these in chat by typing or speaking and tapping Send
 
 | Input | Expected result |
 | --- | --- |
 | Who owes me? | Outstanding receivables grouped by currency, with individual records |
 | How much do I owe? | Outstanding payables grouped by currency |
+| Kitna debt he mere pr? | Outstanding borrowed amount after recorded repayments, per currency |
+| Aur Ali? | Same previous debt direction filtered to Ali |
 | How much does Ahmed owe me? | Exact person-name match, including configured aliases |
 | What about Ali? | Same previous receivable/payable query, new person |
 | Ali ne kitne paise dene hain? | Ali's outstanding receivables |
@@ -22,7 +77,15 @@ confirmation remain separate. No Firebase Functions deployment is necessary.
 | Show lent items | Active lent items only |
 | My groups | Total spending per group, not the user's personal share |
 | Pending sync | Number of locally queued operations |
-| How much did I spend last month? | Supported-question guidance, not made-up spending |
+| How much did I spend last month? | Previous calendar month by category and currency, including pending and partial markers |
+| Is mahine maine kitna kharch kiya? | Current calendar month of personal spending |
+| My budgets / My bills | Budget limits and alert thresholds or next recurring bill dates |
+| Database schema | Firestore collection overview and local SQLite column definitions |
+| Maine Ali se sau rupay liye | You borrowed PKR 100 from Ali |
+| Ali ne mujh se sau rupay liye | You lent PKR 100 to Ali |
+| Maine Ahmed se ek pen liya | You borrowed one pen from Ahmed. No money value |
+| Ali ko 100 diye, then reply udhar diye | Clarify purpose, then show an unsaved loan |
+| Dinner 900 split with Ali and Ahmed | Choose the existing group and verify the payer, matched names and shares |
 | I lent Ahmed 500 | Existing editable transaction draft; save requires confirmation |
 
 The supported language patterns are intentionally limited. Never assume an

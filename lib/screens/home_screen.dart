@@ -481,7 +481,10 @@ class HomeScreen extends StatelessWidget {
               ],
             ),
           ),
-          floatingActionButton: HomeActions(currency: currency),
+          floatingActionButton: HomeActions(
+            currency: currency,
+            userName: greetingName == 'there' ? 'You' : greetingName,
+          ),
           floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
         );
       },
@@ -565,8 +568,9 @@ class HomeScreen extends StatelessWidget {
 }
 
 class HomeActions extends StatelessWidget {
-  const HomeActions({super.key, required this.currency});
+  const HomeActions({super.key, required this.currency, this.userName = 'You'});
   final String currency;
+  final String userName;
   @override
   Widget build(BuildContext context) => Column(
     mainAxisSize: MainAxisSize.min,
@@ -577,9 +581,9 @@ class HomeActions extends StatelessWidget {
         backgroundColor: const Color(0xff113E31),
         foregroundColor: Colors.white,
         elevation: 2,
-        tooltip: 'Type or speak a transaction',
-        onPressed: () => openSmartEntry(context, currency),
-        icon: const Icon(Icons.mic_none_rounded),
+        tooltip: 'Ask about your finances or record a transaction',
+        onPressed: () => openSmartEntry(context, currency, userName: userName),
+        icon: const Icon(Icons.auto_awesome_rounded),
         label: const Text('AI Assistant'),
       ),
       const SizedBox(height: 12),

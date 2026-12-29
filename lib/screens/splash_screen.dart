@@ -27,7 +27,6 @@ class _SplashScreenState extends State<SplashScreen> {
   ];
 
   int _currentIndex = 0;
-  bool _precachedImages = false;
   Timer? _cycleTimer;
   Timer? _navigationTimer;
 
@@ -61,16 +60,6 @@ class _SplashScreenState extends State<SplashScreen> {
     });
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_precachedImages) return;
-    _precachedImages = true;
-    for (final path in _splashImages) {
-      unawaited(precacheImage(AssetImage(path), context, onError: (_, _) {}));
-    }
-  }
-
   User? _resolveCurrentUser() {
     final provider = widget.currentUserProvider;
     if (provider != null) {
@@ -101,6 +90,11 @@ class _SplashScreenState extends State<SplashScreen> {
             duration: const Duration(milliseconds: 300),
             child: Image.asset(
               splashImage,
+              cacheWidth:
+                  (MediaQuery.sizeOf(context).width *
+                          MediaQuery.devicePixelRatioOf(context))
+                      .round()
+                      .clamp(1, 1080),
               key: ValueKey<String>(splashImage),
               width: double.infinity,
               height: double.infinity,

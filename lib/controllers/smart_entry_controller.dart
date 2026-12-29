@@ -6,9 +6,11 @@ import 'dart:typed_data';
 import '../models/entry_review.dart';
 import '../database/assistant_repository.dart';
 import '../services/smart_entry/assistant_api.dart';
+import '../services/smart_entry/direct_assistant.dart';
 import '../services/smart_entry/financial_context.dart';
 import '../services/smart_entry/assistant_session.dart';
 import '../services/smart_entry/finance_query.dart';
+import '../services/smart_entry/record_chat.dart';
 
 import 'package:get/get.dart';
 
@@ -21,7 +23,7 @@ import '../models/smart_transaction_draft.dart';
 import '../services/smart_entry/smart_entry_engine.dart';
 export '../models/entry_review.dart';
 
-enum _Source { debts, items, groups, contacts }
+enum _Source { debts, items, groups, contacts, report }
 
 class SmartEntryController extends GetxController {
   SmartEntryController(
@@ -31,7 +33,100 @@ class SmartEntryController extends GetxController {
     this.repository,
   }) : session = AssistantSession(currency, engine: engine);
   AssistantApi? api;
-  AssistantApi _connect() => api ??= FirebaseAssistant(uid);
+  bool get directTesting => const bool.fromEnvironment('ASSISTANT_DIRECT_TEST');
+  bool testAllEntries = true;
+  bool shareReports = true;
+  DirectAssistant? get directClient =>
+      directTesting && _connect() is DirectAssistant
+      ? api as DirectAssistant
+      : null;
+  String? reportReply, reportProvider, _questionText;
+  bool explaining = false;
+  Timer? _reportTimer;
+  int _reportGeneration = 0;
+  String? _sentReport;
+
+  void setProviders(ChatProvider chat, VoiceProvider voice, bool reports) {
+    _resetReport();
+    directClient?.select(chat, voice);
+    shareReports = reports;
+    session.clearResponses();
+    refreshView();
+  }
+
+  void _resetReport() {
+    _reportTimer?.cancel();
+    _reportGeneration++;
+    _questionText = _sentReport = reportReply = reportProvider = null;
+    explaining = false;
+  }
+
+  bool get canExplain => switch (activeQuestion?.kind) {
+    FinanceQuestionKind.owedToMe ||
+    FinanceQuestionKind.iOwe ||
+    FinanceQuestionKind.dueSoon ||
+    FinanceQuestionKind.overdue => debtsLoaded,
+    FinanceQuestionKind.groups => groupsLoaded,
+    FinanceQuestionKind.items => itemsLoaded,
+    FinanceQuestionKind.spending ||
+    FinanceQuestionKind.budgets ||
+    FinanceQuestionKind.bills => _report != null,
+    _ => false,
+  };
+
+  // Keep showing the local figures while waiting for the model. Invalidate its
+  // explanation immediately when the underlying account snapshot changes.
+  void _scheduleReport() {
+    final input = _questionText;
+    final query = activeQuestion;
+    if (input == null ||
+        query == null ||
+        !shareReports ||
+        expired ||
+        disposed) {
+      return;
+    }
+    final result = canExplain ? answer : null;
+    final key = result == null || result.choices.isNotEmpty
+        ? null
+        : jsonEncode([result.title, result.lines, query.contact]);
+    if (_sentReport == key) return;
+    if (explaining) api?.cancel();
+    _reportTimer?.cancel();
+    final generation = ++_reportGeneration;
+    _sentReport = key;
+    reportReply = reportProvider = null;
+    explaining = false;
+    if (key == null || result == null || result.lines.isEmpty) return;
+    final client = directClient;
+    if (client == null || !client.canInterpret) return;
+    notice = null;
+    explaining = true;
+    _reportTimer = Timer(const Duration(milliseconds: 350), () async {
+      if (generation != _reportGeneration || expired || disposed) return;
+      try {
+        final text = await RecordChat.explain(client, input, query, result);
+        if (generation != _reportGeneration || expired || disposed) return;
+        reportReply = text;
+        reportProvider = client.lastResponder;
+      } catch (_) {
+        if (generation != _reportGeneration || expired || disposed) return;
+        client.rejected();
+        notice = 'AI summary unavailable. Showing your records below.';
+      }
+      explaining = false;
+      refreshView();
+    });
+  }
+
+  String get testStatus => switch (api) {
+    DirectAssistant client => client.status,
+    _ => 'Local mode',
+  };
+
+  AssistantApi _connect() => api ??= directTesting
+      ? DirectAssistant.fromBuild()
+      : FirebaseAssistant(uid);
   final AssistantSession session;
   FinancialContext get memory => session.memory;
   String? original, notice;
@@ -79,6 +174,21 @@ class SmartEntryController extends GetxController {
     }
   }
 
+  void refreshReport(String input) {
+    if (disposed ||
+        expired ||
+        !shareReports ||
+        !canExplain ||
+        explaining ||
+        processing ||
+        input.length > 500) {
+      return;
+    }
+    _resetReport();
+    _questionText = input;
+    refreshView();
+  }
+
   void accountChanged(String? current) {
     if (current == uid || expired) return;
     expired = true;
@@ -98,10 +208,12 @@ class SmartEntryController extends GetxController {
     contacts.clear();
     original = null;
     cancelRequest();
+    if (api is DirectAssistant) api = null;
   }
 
   void cancelRequest({bool notify = true}) {
     _generation++;
+    _resetReport();
     api?.cancel();
     processing = false;
     transcribing = false;
@@ -170,13 +282,50 @@ class SmartEntryController extends GetxController {
     inputChanged(notify: false);
     final result = session.route(input);
     if (result is Question) {
-      _showQuestion(result.query);
+      var query = result.query;
+      if (online && directTesting && shareReports && input.length <= 500) {
+        _questionText = input;
+        if (query.kind == FinanceQuestionKind.unsupported) {
+          final client = directClient;
+          if (client != null && client.canInterpret) {
+            final generation = _generation;
+            processing = true;
+            refreshView();
+            try {
+              query = await RecordChat.classify(client, input) ?? query;
+            } catch (_) {
+              // Keep an unsupported question read-only on a provider failure.
+            } finally {
+              if (generation == _generation) processing = false;
+            }
+            if (generation != _generation || expired || disposed) return;
+          }
+        }
+      }
+      _showQuestion(query);
       return;
     }
     final entry = result as Entry;
     preview = entry.drafts;
     final id = _generation;
-    if (online && memory.needsHelp(preview)) {
+    final followUp =
+        preview.length == 1 && identical(preview.single, memory.previous);
+    final canInterpret =
+        !directTesting ||
+        switch (_connect()) {
+          DirectAssistant client => client.canInterpret,
+          _ => true,
+        };
+    final forceTest =
+        directTesting &&
+        testAllEntries &&
+        preview.isNotEmpty &&
+        !preview.any((d) => d.blocked);
+    if (online &&
+        canInterpret &&
+        !followUp &&
+        (forceTest || memory.needsHelp(preview))) {
+      if (forceTest) session.clearResponses();
       processing = true;
       refreshView();
       try {
@@ -192,6 +341,9 @@ class SmartEntryController extends GetxController {
           return;
         }
         notice = 'AI unavailable. Review the offline result or retry.';
+        if (api case DirectAssistant client) {
+          client.rejected();
+        }
         retryable = true;
         developer.log(
           'Entry interpretation failed.',
@@ -207,6 +359,14 @@ class SmartEntryController extends GetxController {
     }
     if (id != _generation || disposed) {
       return;
+    }
+    if (original?.trim() == input.trim() &&
+        preview.length == 1 &&
+        !preview.single.blocked &&
+        preview.single.intent == Intent.unknown) {
+      notice =
+          'I could not tell what happened. Please repeat or edit the '
+          'transcript with who gave or received the money or item.';
     }
     reviews.addAll(preview.map(Review.new));
     session.rememberEntry(preview);
@@ -255,6 +415,7 @@ class SmartEntryController extends GetxController {
       itemsLoaded = false,
       pendingLoaded = false;
   FinanceQuestion? activeQuestion;
+  FinanceAnswer? _report;
 
   // Record streams publish a new list on each snapshot. Keep only the last
   // projection, including the resolved alias and local calendar day.
@@ -268,6 +429,7 @@ class SmartEntryController extends GetxController {
   FinanceAnswer? get answer {
     final question = activeQuestion;
     if (question == null) return null;
+    if (_report != null) return _report;
     final now = DateTime.now();
     final key = (
       question,
@@ -304,7 +466,10 @@ class SmartEntryController extends GetxController {
   static final _recent = <String, DateTime>{};
   bool disposed = false;
   void refreshView() {
-    if (!disposed) update();
+    if (!disposed) {
+      _scheduleReport();
+      update();
+    }
   }
 
   void failed(Object e) {
@@ -352,6 +517,8 @@ class SmartEntryController extends GetxController {
   void _drop(_Source source) {
     _sources.remove(source)?.cancel();
     switch (source) {
+      case _Source.report:
+        _report = null;
       case _Source.debts:
         debts = [];
         debtsLoaded = false;
@@ -393,6 +560,11 @@ class SmartEntryController extends GetxController {
     if (!_watching || expired || disposed) return;
     final needed = <_Source>{};
     switch (activeQuestion?.kind) {
+      case FinanceQuestionKind.schema ||
+          FinanceQuestionKind.spending ||
+          FinanceQuestionKind.budgets ||
+          FinanceQuestionKind.bills:
+        needed.add(_Source.report);
       case FinanceQuestionKind.items:
         needed.add(_Source.items);
       case FinanceQuestionKind.groups:
@@ -421,6 +593,11 @@ class SmartEntryController extends GetxController {
     for (final source in needed) {
       if (_sources.containsKey(source)) continue;
       switch (source) {
+        case _Source.report:
+          final q = activeQuestion!;
+          _listen(source, () => _records.report(q), (answer) {
+            if (activeQuestion == q) _report = answer;
+          });
         case _Source.debts:
           _listen(source, _records.debts, (values) {
             debts = values;
@@ -482,6 +659,7 @@ class SmartEntryController extends GetxController {
   void inputChanged({bool notify = true}) {
     if (expired || disposed) return;
     if (processing ||
+        _questionText != null ||
         transcribing ||
         transcriptionFailed ||
         retryable ||
@@ -620,6 +798,7 @@ class SmartEntryController extends GetxController {
   void onClose() {
     disposed = true;
     cancelRequest();
+    if (api is DirectAssistant) api = null;
     session.clear();
     _clearAnswer();
     original = null;
