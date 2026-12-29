@@ -21,7 +21,7 @@ class SummaryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final card = Container(
-      height: 125,
+      constraints: const BoxConstraints(minHeight: 125),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: color,
@@ -50,7 +50,7 @@ class SummaryCard extends StatelessWidget {
               Icon(icon, color: Colors.white, size: 18),
             ],
           ),
-          const Spacer(),
+          const SizedBox(height: 20),
           Text(
             title,
             style: const TextStyle(color: Colors.white, fontSize: 12),
@@ -58,8 +58,6 @@ class SummaryCard extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
             amount,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               color: Colors.white,
               fontSize: 16,

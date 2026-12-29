@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:http/http.dart' as http;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hisabmateapp/controllers/smart_entry_controller.dart';
 import 'package:hisabmateapp/models/smart_transaction_draft.dart';
+import 'package:hisabmateapp/models/debt_model.dart';
 import 'package:hisabmateapp/services/smart_entry/assistant_api.dart';
 import 'package:hisabmateapp/services/smart_entry/financial_context.dart';
 import 'package:hisabmateapp/services/smart_entry/smart_entry_engine.dart';
@@ -63,6 +66,15 @@ class FakeApi implements AssistantApi {
   void cancel() {}
 }
 
+class CountingEngine extends SmartEntryEngine {
+  int calls = 0;
+  @override
+  List<SmartDraft> parse(String raw, {String currency = 'PKR'}) {
+    calls++;
+    return super.parse(raw, currency: currency);
+  }
+}
+
 void main() {
   final engine = SmartEntryEngine(clock: () => DateTime(2026, 12, 26, 12));
   late FakeApi api;
@@ -71,6 +83,136 @@ void main() {
   setUp(() {
     api = FakeApi();
     c = SmartEntryController('PKR', api: api, engine: engine);
+  });
+  test('multilingual questions and mixed instructions stay local', () async {
+    for (final text in [
+      'Ali ne kitne paisay dene hain',
+      'علی نے کتنے پیسے دینے ہیں؟',
+      'list payables',
+      'Show borrowed items',
+      'My groups',
+      'Due next 7 days',
+      'what about Ali',
+      'Pending sync',
+      'Ali ko kitne diye',
+      'I lent Ali 500 and how much do I owe',
+      'show my income',
+      'balance',
+    ]) {
+      await c.reviewInput(text, online: true);
+      expect(c.answer, isNotNull, reason: text);
+      expect(c.reviews, isEmpty);
+      expect(api.calls, 0);
+    }
+  });
+  test('typing does no interpretation and online refinement reuses the local draft', () async {
+    final counter = CountingEngine();
+    final sheet = SmartEntryController('PKR', engine: counter, api: api);
+    addTearDown(sheet.onClose);
+    for (var i = 0; i < ambiguous.length; i++) {
+      sheet.inputChanged();
+    }
+    expect(counter.calls, 0);
+    await sheet.reviewInput(ambiguous, online: true);
+    expect(counter.calls, 1);
+    expect(sheet.preview.single.suggestion, Intent.lent);
+    sheet.inputChanged();
+    expect(sheet.reviews, isEmpty);
+    await sheet.reviewInput(ambiguous, online: true);
+    expect(counter.calls, 2);
+    expect(api.calls, 1);
+  });
+
+  test('answers are reused until records, alias or queue change', () async {
+    c.debtsLoaded = true;
+    c.debts = const [
+      DebtModel(
+        direction: 'lent',
+        personName: 'Ali',
+        title: 'Loan',
+        totalAmount: 1,
+      ),
+    ];
+    await c.reviewInput('How much does Ali owe me?', online: false);
+    final first = c.answer!;
+    expect(c.answer, same(first));
+    expect(first.lines.first, 'Receivable • PKR 1.00');
+    c.pendingLoaded = true;
+    expect(c.answer!.lines.length, lessThan(first.lines.length));
+    c.memory.aliases['ali'] = 'Someone else';
+    expect(c.answer!.lines.first, contains('No matching'));
+    c.memory.aliases.clear();
+    c.debts = [];
+    expect(c.answer!.lines.first, contains('No matching'));
+    c.debtsLoaded = false;
+    expect(c.answer!.lines.first, contains('loading'));
+    c.inputChanged();
+    expect(c.answer, isNull);
+  });
+
+  test('chunked assistant responses stop at the size limit', () async {
+    var consumed = 0;
+    Stream<List<int>> chunks() async* {
+      for (var i = 0; i < 20; i++) {
+        consumed++;
+        yield Uint8List(16000);
+      }
+    }
+
+    await expectLater(
+      readAssistantResponse(http.StreamedResponse(chunks(), 200)),
+      throwsFormatException,
+    );
+    expect(consumed, 3);
+    expect(
+      await readAssistantResponse(
+        http.StreamedResponse(
+          Stream.fromIterable([
+            [123],
+            [125],
+          ]),
+          200,
+        ),
+      ),
+      isEmpty,
+    );
+  });
+
+  test('read-only answers and follow-ups never call transaction AI', () async {
+    c.debtsLoaded = true;
+    c.pendingLoaded = true;
+    c.debts = const [
+      DebtModel(
+        direction: 'lent',
+        personName: 'Ahmed',
+        title: 'Loan',
+        totalAmount: 500,
+        paidAmount: 100,
+      ),
+      DebtModel(
+        direction: 'lent',
+        personName: 'Ali',
+        title: 'Loan',
+        totalAmount: 100,
+        currency: 'USD',
+      ),
+    ];
+    await c.reviewInput('Who owes me?', online: true);
+    expect(c.answer!.lines, contains('Receivable • PKR 400.00'));
+    expect(c.answer!.lines, contains('Receivable • USD 100.00'));
+    expect(c.reviews, isEmpty);
+    c.parse('what about Ahmed');
+    await c.reviewInput('What about Ahmed?', online: true);
+    expect(c.answer!.lines, contains('Receivable • PKR 400.00'));
+    expect(c.answer!.lines.join(' '), isNot(contains('USD')));
+    expect(c.reviews, isEmpty);
+    await c.reviewInput('How much did I spend last month?', online: true);
+    expect(c.answer!.title, 'Try a supported question');
+    expect(c.reviews, isEmpty);
+    expect(api.calls, 0);
+    await c.reviewInput('I lent Ahmed 500', online: false);
+    expect(c.answer, isNull);
+    expect(c.reviews.single.d.intent, Intent.lent);
   });
   test(
     'cloud voice preflight selects local mode when Groq is unavailable',

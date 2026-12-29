@@ -29,9 +29,9 @@ Iterable<String> segments(String s) sync* {
       continue;
     }
     var current = '';
-    for (final part in normalize(
-      line,
-    ).split(RegExp(r'\s+(?:aur|and|then|phir)\s+'))) {
+    for (final part in normalized.split(
+      RegExp(r'\s+(?:aur|and|then|phir)\s+'),
+    )) {
       if (current.isNotEmpty &&
           (amountPattern.hasMatch(current) ||
               RegExp(r'\b(diye|liye|lent|borrowed)\b').hasMatch(current)) &&

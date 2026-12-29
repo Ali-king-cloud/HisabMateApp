@@ -1,3 +1,7 @@
+import '../database/local_database.dart';
+import '../services/ledger.dart';
+import '../widgets/finance_dialogs.dart' show confirmAction;
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:get/get.dart';
@@ -5,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../controllers/debt_controller.dart';
 import '../models/debt_model.dart';
+import '../services/money.dart';
 
 /// Tracks money lent ("Udhaar Diya") and borrowed ("Udhaar Liya"),
 /// including full and partial installment repayments ("Qiston Mein Wapsi").
@@ -133,6 +138,9 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
     final contactController = TextEditingController();
     final notesController = TextEditingController();
 
+    final owner = FirebaseAuth.instance.currentUser?.uid;
+    WriteIdentity? operation;
+    String currency = 'PKR';
     String direction = _selectedFilter == 'borrowed' ? 'borrowed' : 'lent';
     DateTime? dueDate;
     bool isSaving = false;
@@ -251,7 +259,7 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                           decimal: true,
                         ),
                         decoration: _inputDecoration(
-                          label: 'Amount (PKR)',
+                          label: 'Amount',
                           hint: 'e.g. 5000',
                           icon: Icons.payments_outlined,
                         ),
@@ -259,11 +267,26 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                           final parsed = double.tryParse(
                             (value ?? '').trim().replaceAll(',', ''),
                           );
-                          if (parsed == null || parsed <= 0) {
-                            return 'Enter a valid amount greater than 0';
+                          if (parsed == null ||
+                              parseMinor(value!.replaceAll(',', '')) == null) {
+                            return 'Use a positive amount with up to two decimals.';
                           }
                           return null;
                         },
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        initialValue: currency,
+                        decoration: _inputDecoration(
+                          label: 'Currency',
+                          hint: 'PKR',
+                          icon: Icons.currency_exchange,
+                        ),
+                        onChanged: (s) => currency = s.trim().toUpperCase(),
+                        validator: (_) =>
+                            RegExp(r'^[A-Z]{3}$').hasMatch(currency)
+                            ? null
+                            : 'Enter a three-letter currency.',
                       ),
                       const SizedBox(height: 12),
                       TextFormField(
@@ -351,31 +374,65 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                                         '',
                                       ),
                                     );
-                                    final debtId = await _debtController
-                                        .addDebt(
-                                          DebtModel(
-                                            direction: direction,
-                                            personName: personController.text
-                                                .trim(),
-                                            personContact:
-                                                contactController.text
-                                                    .trim()
-                                                    .isEmpty
-                                                ? null
-                                                : contactController.text.trim(),
-                                            title: titleController.text.trim(),
-                                            totalAmount: amount,
-                                            issuedDate: DateTime.now(),
-                                            dueDate: dueDate,
-                                            reminderEnabled: dueDate != null,
-                                            notes:
-                                                notesController.text
-                                                    .trim()
-                                                    .isEmpty
-                                                ? null
-                                                : notesController.text.trim(),
-                                          ),
-                                        );
+                                    final debt = DebtModel(
+                                      currency: currency,
+                                      direction: direction,
+                                      personName: personController.text.trim(),
+                                      personContact:
+                                          contactController.text.trim().isEmpty
+                                          ? null
+                                          : contactController.text.trim(),
+                                      title: titleController.text.trim(),
+                                      totalAmount: amount,
+                                      issuedDate: DateTime.now(),
+                                      dueDate: dueDate,
+                                      reminderEnabled: dueDate != null,
+                                      notes: notesController.text.trim().isEmpty
+                                          ? null
+                                          : notesController.text.trim(),
+                                    );
+                                    final fingerprint =
+                                        'loan:$direction:${debt.personName.toLowerCase()}:${debt.personContact}:$currency:${moneyMinor(amount)}:${debt.title.toLowerCase()}';
+                                    if (operation?.fingerprint != fingerprint) {
+                                      operation = WriteIdentity(fingerprint);
+                                    }
+                                    Future<String> submit() {
+                                      if (owner !=
+                                          FirebaseAuth
+                                              .instance
+                                              .currentUser
+                                              ?.uid) {
+                                        throw StateError('Account changed.');
+                                      }
+                                      return _debtController.addDebt(
+                                        debt,
+                                        identity: operation,
+                                        background: true,
+                                      );
+                                    }
+
+                                    String debtId;
+                                    try {
+                                      debtId = await submit();
+                                    } on PossibleDuplicate {
+                                      if (!sheetContext.mounted) {
+                                        return;
+                                      }
+                                      final again = await confirmAction(
+                                        sheetContext,
+                                        'Similar loan found. Record another loan?',
+                                        'Record another',
+                                      );
+                                      if (!sheetContext.mounted) {
+                                        return;
+                                      }
+                                      if (!again) {
+                                        setModalState(() => isSaving = false);
+                                        return;
+                                      }
+                                      operation!.allowDuplicate = true;
+                                      debtId = await submit();
+                                    }
                                     final pendingSync = await _debtController
                                         .isPendingSync(debtId);
                                     if (!sheetContext.mounted) return;
@@ -434,11 +491,13 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
 
   Future<void> _showRepaymentSheet(String debtId, DebtModel debt) async {
     final formKey = GlobalKey<FormState>();
+    final owner = FirebaseAuth.instance.currentUser?.uid;
     final remaining = debt.remainingAmount ?? 0.0;
     final currency = debt.currency;
     final amountController = TextEditingController();
     final noteController = TextEditingController();
 
+    WriteIdentity? operation;
     String paymentMethod = 'cash';
     bool isSaving = false;
 
@@ -548,7 +607,11 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                           if (parsed == null || parsed <= 0) {
                             return 'Enter an amount greater than 0';
                           }
-                          if (parsed > remaining + 0.001) {
+                          if (parseMinor(value!.trim().replaceAll(',', '')) ==
+                              null) {
+                            return 'Use at most two decimals.';
+                          }
+                          if (moneyMinor(parsed) > moneyMinor(remaining)) {
                             return 'Cannot exceed remaining ${_formatAmount(remaining, currency: currency)}';
                           }
                           return null;
@@ -613,21 +676,50 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                                         '',
                                       ),
                                     );
-                                    await _debtController.recordRepayment(
-                                      debtId: debtId,
-                                      amount: amount,
-                                      paymentMethod: paymentMethod,
-                                      note: noteController.text.trim().isEmpty
-                                          ? null
-                                          : noteController.text.trim(),
-                                    );
+                                    final minor = moneyMinor(amount);
+                                    final fingerprint =
+                                        'payment:$debtId:${debt.currency}:$minor';
+                                    if (operation?.fingerprint != fingerprint) {
+                                      operation = WriteIdentity(fingerprint);
+                                    }
+                                    Future<void> submit() {
+                                      if (owner !=
+                                          FirebaseAuth
+                                              .instance
+                                              .currentUser
+                                              ?.uid) {
+                                        throw StateError('Account changed.');
+                                      }
+                                      return _debtController.queueRepayment(
+                                        debt,
+                                        minor,
+                                        DateTime.now(),
+                                        identity: operation,
+                                        paymentMethod: paymentMethod,
+                                        note: noteController.text.trim(),
+                                      );
+                                    }
+
+                                    try {
+                                      await submit();
+                                    } on PossibleDuplicate {
+                                      if (!sheetContext.mounted) return;
+                                      if (!await confirmAction(
+                                        sheetContext,
+                                        'A similar payment was recorded recently. Record a separate payment?',
+                                        'Record another',
+                                      )) {
+                                        if (sheetContext.mounted) {
+                                          setModalState(() => isSaving = false);
+                                        }
+                                        return;
+                                      }
+                                      operation!.allowDuplicate = true;
+                                      await submit();
+                                    }
                                     if (!sheetContext.mounted) return;
                                     Navigator.pop(sheetContext);
-                                    _showSnackBar(
-                                      amount >= remaining
-                                          ? 'Debt fully settled!'
-                                          : 'Installment recorded',
-                                    );
+                                    _showSnackBar('Repayment queued for sync.');
                                   } catch (e) {
                                     if (sheetContext.mounted) {
                                       setModalState(() => isSaving = false);
@@ -878,20 +970,6 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                 }
 
                 final allDocs = snapshot.data ?? <DebtModel>[];
-                double totalToReceive = 0;
-                double totalToPay = 0;
-
-                for (final debt in allDocs) {
-                  final remaining = debt.remainingAmount ?? 0.0;
-                  if (remaining > 0) {
-                    if (debt.direction == 'lent') {
-                      totalToReceive += remaining;
-                    } else {
-                      totalToPay += remaining;
-                    }
-                  }
-                }
-
                 final filteredDocs = allDocs.where((debt) {
                   final status = _effectiveStatus(debt);
                   final matchesFilter = switch (_selectedFilter) {
@@ -920,7 +998,7 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                           Expanded(
                             child: _summaryPill(
                               title: 'To Receive',
-                              amount: _formatAmount(totalToReceive),
+                              amount: outstandingLabel(allDocs, 'lent'),
                               color: green,
                               icon: Icons.arrow_upward_rounded,
                             ),
@@ -929,7 +1007,7 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                           Expanded(
                             child: _summaryPill(
                               title: 'To Pay',
-                              amount: _formatAmount(totalToPay),
+                              amount: outstandingLabel(allDocs, 'borrowed'),
                               color: red,
                               icon: Icons.arrow_downward_rounded,
                             ),
@@ -1069,8 +1147,6 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                 ),
                 Text(
                   amount,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 14,
@@ -1199,7 +1275,9 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                   ),
                 ),
               IconButton(
-                onPressed: () => _confirmDeleteDebt(debtId, personName),
+                onPressed: debt.paymentPending || debt.isPendingSync
+                    ? null
+                    : () => _confirmDeleteDebt(debtId, personName),
                 icon: const Icon(
                   Icons.delete_outline,
                   color: Colors.grey,
@@ -1209,6 +1287,8 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
               ),
             ],
           ),
+          if (debt.paymentPending)
+            const Text('Repayment pending sync · balance before payment'),
           const SizedBox(height: 12),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1301,7 +1381,7 @@ class _DebtTrackingScreenState extends State<DebtTrackingScreen> {
                 ),
               ),
               const SizedBox(width: 8),
-              if (remaining > 0)
+              if (remaining > 0 && !debt.paymentPending)
                 Expanded(
                   child: ElevatedButton.icon(
                     onPressed: () => _showRepaymentSheet(debtId, debt),

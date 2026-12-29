@@ -1,3 +1,5 @@
+import 'plan_screen.dart';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
@@ -78,63 +80,58 @@ class NotificationsScreen extends StatelessWidget {
                   }
 
                   final notifications = notificationSnapshot.data!.docs;
-                  final reminders = <_Reminder>[
-                    for (final debt in debtSnapshot.data!)
-                      if (debt.reminderEnabled &&
-                          debt.dueDate != null &&
-                          (debt.remainingAmount ?? 0) > 0 &&
-                          _isDueSoon(debt.dueDate!))
-                        _Reminder(
-                          title: debt.title,
-                          personName: debt.personName,
-                          dueDate: debt.dueDate!,
-                          amount: debt.remainingAmount,
-                          currency: debt.currency,
-                          isOverdue: _isOverdue(debt.dueDate!),
-                          onTap: () => Navigator.push(
-                            context,
-                            MaterialPageRoute<void>(
-                              builder: (_) => DebtTrackingScreen(
-                                initialFilter: debt.direction,
+                  final reminders =
+                      <_Reminder>[
+                        for (final debt in debtSnapshot.data!)
+                          if (debt.reminderEnabled &&
+                              debt.dueDate != null &&
+                              (debt.remainingAmount ?? 0) > 0 &&
+                              _isDueSoon(debt.dueDate!))
+                            _Reminder(
+                              title: debt.title,
+                              personName: debt.personName,
+                              dueDate: debt.dueDate!,
+                              amount: debt.remainingAmount,
+                              currency: debt.currency,
+                              isOverdue: _isOverdue(debt.dueDate!),
+                              onTap: () => Navigator.push(
+                                context,
+                                MaterialPageRoute<void>(
+                                  builder: (_) => DebtTrackingScreen(
+                                    initialFilter: debt.direction,
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
-                        ),
-                    for (final item in itemSnapshot.data!)
-                      if (item.reminderEnabled &&
-                          item.status != 'returned' &&
-                          item.expectedReturnDate != null &&
-                          _isDueSoon(item.expectedReturnDate!))
-                        _Reminder(
-                          title: item.itemName,
-                          personName: item.personName,
-                          dueDate: item.expectedReturnDate!,
-                          isOverdue: _isOverdue(item.expectedReturnDate!),
-                          onTap: () => Navigator.push(
-                            context,
-                            MaterialPageRoute<void>(
-                              builder: (_) => BorrowedItemsScreen(
-                                initialFilter: item.direction,
+                        for (final item in itemSnapshot.data!)
+                          if (item.reminderEnabled &&
+                              item.status != 'returned' &&
+                              item.expectedReturnDate != null &&
+                              _isDueSoon(item.expectedReturnDate!))
+                            _Reminder(
+                              title: item.itemName,
+                              personName: item.personName,
+                              dueDate: item.expectedReturnDate!,
+                              isOverdue: _isOverdue(item.expectedReturnDate!),
+                              onTap: () => Navigator.push(
+                                context,
+                                MaterialPageRoute<void>(
+                                  builder: (_) => BorrowedItemsScreen(
+                                    initialFilter: item.direction,
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
-                        ),
-                  ]..sort((left, right) => left.dueDate.compareTo(right.dueDate));
+                      ]..sort(
+                        (left, right) => left.dueDate.compareTo(right.dueDate),
+                      );
 
-                  if (reminders.isEmpty && notifications.isEmpty) {
-                    return const Center(
-                      child: Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Text(
-                          'No notifications or upcoming reminders.',
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    );
-                  }
                   return ListView(
                     padding: const EdgeInsets.all(16),
                     children: [
+                      const PlanList(alerts: true),
+                      if (reminders.isEmpty && notifications.isEmpty)
+                        const Text('No shared expense or loan reminders.'),
                       if (notifications.isNotEmpty) ...[
                         const Padding(
                           padding: EdgeInsets.only(bottom: 8),
@@ -205,10 +202,7 @@ class NotificationsScreen extends StatelessWidget {
 }
 
 class _ExpenseNotificationCard extends StatelessWidget {
-  const _ExpenseNotificationCard({
-    required this.data,
-    required this.onRead,
-  });
+  const _ExpenseNotificationCard({required this.data, required this.onRead});
 
   final Map<String, dynamic> data;
   final VoidCallback onRead;

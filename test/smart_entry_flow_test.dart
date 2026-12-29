@@ -48,17 +48,58 @@ class TestSpeechOrchestrator extends SpeechOrchestrator {
   TestSpeechOrchestrator({this.connected = false});
   final bool connected;
   int deviceSpeechStarts = 0;
+  bool usedOnline = false;
   @override
   Future<bool> networkConnected() async => connected;
   @override
   Stream<bool> get networkChanges => const Stream<bool>.empty();
   @override
-  Future<void> startDeviceSpeech(ValueChanged<String> onTranscript) async {
+  Future<void> startDeviceSpeech(
+    ValueChanged<String> onTranscript, {
+    bool allowOnline = false,
+  }) async {
+    usedOnline = allowOnline;
     deviceSpeechStarts++;
   }
 }
 
+class DelayedVoiceController extends TestController {
+  final preflight = Completer<bool>();
+  @override
+  Future<bool> cloudVoiceAvailable() => preflight.future;
+}
+
+class FlappingSpeechOrchestrator extends TestSpeechOrchestrator {
+  FlappingSpeechOrchestrator() : super(connected: true);
+  final changes = StreamController<bool>.broadcast();
+  @override
+  Stream<bool> get networkChanges => changes.stream;
+}
+
 void main() {
+  test('read-only contact choice and account reset', () async {
+    final c = TestController()
+      ..debtsLoaded = true
+      ..debts = [
+        for (final id in ['a', 'b'])
+          DebtModel(
+            personContact: id,
+            direction: 'lent',
+            personName: 'Ali',
+            title: 'loan',
+            totalAmount: id == 'a' ? 1 : 2,
+          ),
+      ];
+    await c.reviewInput('How much does Ali owe me in rupees?', online: true);
+    expect(c.answer!.choices, ['a', 'b']);
+    c.chooseContact('b');
+    await c.reviewInput('same person', online: true);
+    expect(c.answer!.lines, contains('Receivable • PKR 2.00'));
+    c.accountChanged('bob');
+    expect(c.answer, isNull);
+    expect(c.debts, isEmpty);
+    expect(c.writes, 0);
+  });
   final debt = DebtModel(
     debtId: 'a',
     personName: 'Ali',
@@ -219,10 +260,44 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    expect(
-      find.text('Network connected · cloud speech unavailable'),
-      findsOneWidget,
+    expect(find.text('Using phone speech · Groq unavailable'), findsOneWidget);
+    await t.tap(find.byIcon(mui.Icons.mic_rounded));
+    await t.pumpAndSettle();
+    expect(orchestrator.deviceSpeechStarts, 1);
+    expect(orchestrator.usedOnline, isFalse);
+    await t.tap(find.text('Use Android online speech'));
+    await t.pumpAndSettle();
+    await t.tap(find.byIcon(mui.Icons.mic_rounded));
+    await t.pumpAndSettle();
+    expect(orchestrator.usedOnline, isTrue);
+  });
+  testWidgets('stale cloud preflight cannot overwrite offline state', (
+    t,
+  ) async {
+    final c = DelayedVoiceController();
+    final orchestrator = FlappingSpeechOrchestrator();
+    addTearDown(orchestrator.changes.close);
+    await t.pumpWidget(
+      GetMaterialApp(
+        localizationsDelegates: const [
+          mui.DefaultMaterialLocalizations.delegate,
+        ],
+        builder: (context, child) => mui.Theme(
+          data: mui.ThemeData(primarySwatch: mui.Colors.green),
+          child: mui.ScaffoldMessenger(child: child!),
+        ),
+        home: mui.Scaffold(
+          body: SmartEntrySheet(controller: c, orchestrator: orchestrator),
+        ),
+      ),
     );
+    await t.pump();
+    orchestrator.changes.add(false);
+    await t.pump();
+    c.preflight.complete(true);
+    await t.pumpAndSettle();
+    expect(find.text('Offline · device speech if supported'), findsOneWidget);
+    expect(find.text('Online · Groq voice ready'), findsNothing);
     await t.tap(find.byIcon(mui.Icons.mic_rounded));
     await t.pumpAndSettle();
     expect(orchestrator.deviceSpeechStarts, 1);
@@ -247,6 +322,53 @@ void main() {
       expect(find.byIcon(mui.Icons.add), findsOneWidget);
     },
   );
+  testWidgets('320px scaled read-only answer with loading and empty records', (
+    t,
+  ) async {
+    t.view.physicalSize = const mui.Size(320, 640);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final c = TestController();
+    await t.pumpWidget(
+      GetMaterialApp(
+        localizationsDelegates: const [
+          mui.DefaultMaterialLocalizations.delegate,
+        ],
+        builder: (context, child) => mui.Theme(
+          data: mui.ThemeData(primarySwatch: mui.Colors.green),
+          child: mui.ScaffoldMessenger(child: child!),
+        ),
+        home: mui.MediaQuery(
+          data: const mui.MediaQueryData(
+            size: mui.Size(320, 640),
+            textScaler: mui.TextScaler.linear(1.35),
+          ),
+          child: mui.Scaffold(
+            body: SmartEntrySheet(
+              controller: c,
+              orchestrator: TestSpeechOrchestrator(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(mui.TextField).first, 'Who owes me?');
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.text('Review'));
+    await t.tap(find.text('Review'));
+    await t.pumpAndSettle();
+    expect(find.text('Money owed to you'), findsOneWidget);
+    expect(c.answer!.lines.first, contains('unavailable'));
+    c.debtsLoaded = true;
+    c.refreshView();
+    await t.pumpAndSettle();
+    expect(c.answer!.lines.first, contains('No matching'));
+    expect(c.writes, 0);
+    expect(find.text('Confirm & Save'), findsNothing);
+    expect(t.takeException(), isNull);
+  });
   testWidgets('narrow review requires confirmation', (t) async {
     final c = await render(t, 'Ali se 2 hazar udhaar liye');
     final button = find.text('Confirm & Save');

@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:get/get.dart';
 
 import '../database/firestore_database.dart';
+import '../database/local_database.dart';
 import '../models/debt_model.dart';
 
 class DebtController extends GetxController {
@@ -10,10 +11,27 @@ class DebtController extends GetxController {
 
   final FirestoreDatabase _database;
 
-  Future<void> queueRepayment(DebtModel debt, int minor, DateTime date) =>
-      _database.queueRepayment(debt, minor, date);
-  Future<String> addDebt(DebtModel debt, {bool background = false}) {
-    return _database.addDebt(debt, background: background);
+  Future<void> queueRepayment(
+    DebtModel debt,
+    int minor,
+    DateTime date, {
+    WriteIdentity? identity,
+    String paymentMethod = 'unspecified',
+    String? note,
+  }) => _database.queueRepayment(
+    debt,
+    minor,
+    date,
+    identity: identity,
+    paymentMethod: paymentMethod,
+    note: note,
+  );
+  Future<String> addDebt(
+    DebtModel debt, {
+    bool background = false,
+    WriteIdentity? identity,
+  }) {
+    return _database.addDebt(debt, background: background, identity: identity);
   }
 
   Future<bool> isPendingSync(String debtId) {

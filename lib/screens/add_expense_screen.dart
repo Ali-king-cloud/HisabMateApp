@@ -123,7 +123,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
     }
   }
 
-  void saveExpense() {
+  Future<void> saveExpense() async {
     final title = titleController.text.trim();
 
     final amountText = amountController.text.trim().replaceAll(',', '');
@@ -179,7 +179,39 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
         date: expenseDate,
       );
 
-      Navigator.pop<ExpenseModel>(context, expenseData);
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Review ${expenseData.title}'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${expenseData.payerName} paid ${expenseData.currency} ${expenseData.amount.toStringAsFixed(2)}',
+                ),
+                const Divider(),
+                for (final p in expenseData.participants)
+                  Text('${p.name} · ${p.share.toStringAsFixed(2)}'),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Edit'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Confirm split'),
+            ),
+          ],
+        ),
+      );
+      if (mounted && ok == true) {
+        Navigator.pop<ExpenseModel>(context, expenseData);
+      }
     } on ArgumentError catch (error) {
       showMessage(error.message.toString());
     }
@@ -191,13 +223,30 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
       amountController.text.trim().replaceAll(',', ''),
     );
 
-    final share = amount != null && selectedMembers.isNotEmpty
-        ? amount / selectedMembers.length
-        : 0.0;
     final selectedParticipants = allMembers
-        .where((member) => selectedMembers.contains(member.memberId))
+        .where((m) => selectedMembers.contains(m.memberId))
         .toList();
-
+    ExpenseModel? preview;
+    final payer = allMembers
+        .where((m) => m.memberId == selectedPayerId)
+        .firstOrNull;
+    if (payer != null && amount != null) {
+      try {
+        preview = widget.controller.createExpense(
+          title: 'Preview',
+          amount: amount,
+          payer: payer,
+          currency: widget.currency,
+          participants: selectedParticipants,
+          splitType: splitType,
+          splitValues: splitValueInputs.map(
+            (key, v) => MapEntry(key, double.tryParse(v.trim()) ?? -1),
+          ),
+        );
+      } on ArgumentError {
+        preview = null;
+      }
+    }
     return Scaffold(
       backgroundColor: const Color(0xFFF7F9FC),
 
@@ -472,50 +521,19 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
 
                   const SizedBox(height: 5),
 
-                  if (splitType == 'equal')
-                    Text(
-                      'Each Member Share: ${widget.currency} '
-                      '${share.toStringAsFixed(2)}',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        color: green,
-                      ),
-                    )
+                  if (preview == null)
+                    const Text('Check amount, payer and split to see shares.')
                   else
-                    ...selectedParticipants.map((member) {
-                      final value =
-                          double.tryParse(
-                            splitValueInputs[member.memberId] ?? '',
-                          ) ??
-                          0;
-                      final memberShare = splitType == 'exact'
-                          ? value
-                          : (amount ?? 0) * value / 100;
-                      return Padding(
-                        padding: const EdgeInsets.only(top: 3),
-                        child: Text(
-                          '${member.name}: ${widget.currency} ${memberShare.toStringAsFixed(2)}',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w600,
-                            color: green,
-                          ),
-                        ),
-                      );
-                    }),
+                    for (final part in preview.participants)
+                      Text(
+                        '${part.name} · ${widget.currency} ${part.share.toStringAsFixed(2)}',
+                      ),
                   if (splitType == 'percentage')
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
                       child: Text(
                         'Percent assigned: '
-                        '${selectedParticipants.fold<double>(
-                          0,
-                          (sum, member) =>
-                              sum +
-                              (double.tryParse(
-                                    splitValueInputs[member.memberId] ?? '',
-                                  ) ??
-                                  0),
-                        ).toStringAsFixed(2)}%',
+                        '${selectedParticipants.fold<double>(0, (sum, member) => sum + (double.tryParse(splitValueInputs[member.memberId] ?? '') ?? 0)).toStringAsFixed(2)}%',
                         style: const TextStyle(fontSize: 12),
                       ),
                     ),

@@ -1,3 +1,5 @@
+import '../services/ledger.dart' show decimal;
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:get/get.dart';
@@ -351,26 +353,30 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
               child: Text('Please sign in to manage shared expenses.'),
             )
           : StreamBuilder<List<GroupModel>>(
-        stream: _controller.watchGroups(),
-        builder: (context, groupSnapshot) {
-          if (groupSnapshot.hasError) {
-            return _errorState('Unable to load groups: ${groupSnapshot.error}');
-          }
-          if (groupSnapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator(color: green));
-          }
-          final groups = groupSnapshot.data ?? const <GroupModel>[];
-          if (groups.isEmpty) return _emptyGroups();
-          var group = groups.first;
-          for (final item in groups) {
-            if (item.groupId == _selectedGroupId) {
-              group = item;
-              break;
-            }
-          }
-          return _groupContent(group, groups);
-        },
-      ),
+              stream: _controller.watchGroups(),
+              builder: (context, groupSnapshot) {
+                if (groupSnapshot.hasError) {
+                  return _errorState(
+                    'Unable to load groups: ${groupSnapshot.error}',
+                  );
+                }
+                if (groupSnapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(
+                    child: CircularProgressIndicator(color: green),
+                  );
+                }
+                final groups = groupSnapshot.data ?? const <GroupModel>[];
+                if (groups.isEmpty) return _emptyGroups();
+                var group = groups.first;
+                for (final item in groups) {
+                  if (item.groupId == _selectedGroupId) {
+                    group = item;
+                    break;
+                  }
+                }
+                return _groupContent(group, groups);
+              },
+            ),
     );
   }
 
@@ -513,11 +519,8 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
                     child: SizedBox(
                       width: double.infinity,
                       child: ElevatedButton.icon(
-                        onPressed: () => _addExpense(
-                          groupId,
-                          members,
-                          group.currency,
-                        ),
+                        onPressed: () =>
+                            _addExpense(groupId, members, group.currency),
                         icon: const Icon(Icons.add),
                         label: const Text('Add Expense'),
                         style: ElevatedButton.styleFrom(
@@ -568,54 +571,87 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
             final settlements = settlementSnapshot.data!.docs
                 .map((doc) => doc.data())
                 .toList();
-            final balances = DebtSimplifier.calculateNetBalances(
-              expenses: expenses,
-              members: members,
-              settlements: settlements,
-            );
-            final suggestions = DebtSimplifier.simplify(
-              netBalances: balances,
-              members: members,
-            );
-            return ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              children: [
-                _settlementSuggestions(groupId, suggestions, currency),
-                if (settlements.isNotEmpty) ...[
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(2, 14, 2, 8),
-                    child: Text(
-                      'Settlement history',
-                      style: TextStyle(fontWeight: FontWeight.bold),
-                    ),
+            final sections = <Widget>[];
+            try {
+              final groups = DebtSimplifier.grouped(
+                expenses: expenses,
+                members: members,
+                settlements: settlements,
+                groupCurrency: currency,
+              );
+              for (final group in groups.entries) {
+                final suggestions = DebtSimplifier.simplifyMinor(
+                  balances: group.value,
+                  members: members,
+                );
+                sections.add(
+                  ExpansionTile(
+                    title: Text('${group.key} · Net balances'),
+                    subtitle: const Text('Positive receives · negative pays'),
+                    children: [
+                      for (final member in members)
+                        ListTile(
+                          title: Text(member.name),
+                          subtitle: Text(
+                            decimal(group.value[member.memberId]!),
+                          ),
+                        ),
+                    ],
                   ),
-                  ...settlements.map(
-                    (settlement) => _settlementHistoryCard(
-                      settlement,
-                      currency,
-                    ),
+                );
+                sections.add(
+                  _settlementSuggestions(groupId, suggestions, group.key),
+                );
+              }
+            } on Object {
+              sections
+                ..clear()
+                ..add(
+                  const Text(
+                    'Check member identities, currencies and shares before settling.',
                   ),
-                ],
+                );
+            }
+            final header = <Widget>[
+              if (expenses.any((e) => e.isPendingSync))
+                const Text('Balances include pending expenses.'),
+              ...sections,
+              if (settlements.isNotEmpty) ...[
                 const Padding(
                   padding: EdgeInsets.fromLTRB(2, 14, 2, 8),
                   child: Text(
-                    'Expenses',
+                    'Settlement history',
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                 ),
-                if (expenses.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 20),
-                    child: Center(
-                      child: Text(
-                        'No expenses added yet',
-                        style: TextStyle(color: Colors.grey),
-                      ),
-                    ),
-                  )
-                else
-                  ...expenses.map(_expenseCard),
+                ...settlements.map(
+                  (settlement) => _settlementHistoryCard(settlement, currency),
+                ),
               ],
+              const Padding(
+                padding: EdgeInsets.fromLTRB(2, 14, 2, 8),
+                child: Text(
+                  'Expenses',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+              if (expenses.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 20),
+                  child: Center(
+                    child: Text(
+                      'No expenses added yet',
+                      style: TextStyle(color: Colors.grey),
+                    ),
+                  ),
+                ),
+            ];
+            return ListView.builder(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              itemCount: header.length + expenses.length,
+              itemBuilder: (_, index) => index < header.length
+                  ? header[index]
+                  : _expenseCard(expenses[index - header.length]),
             );
           },
         );
@@ -647,43 +683,38 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
                 style: TextStyle(color: Colors.black54),
               )
             else
-              ...suggestions.map(
-                (suggestion) {
-                  final key =
-                      '$groupId:${suggestion.fromMemberId}:'
-                      '${suggestion.toMemberId}:${suggestion.amount}';
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      '${suggestion.fromName} pays ${suggestion.toName}',
-                    ),
-                    subtitle: Text(
-                      '$currency ${suggestion.amount.toStringAsFixed(2)}',
-                    ),
-                    trailing: IconButton(
-                      tooltip: 'Record payment',
-                      icon: _recordingSettlementKeys.contains(key)
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(
-                              Icons.check_circle_outline,
-                              color: green,
-                            ),
-                      onPressed: _recordingSettlementKeys.contains(key)
-                          ? null
-                          : () => _recordSettlement(
-                              groupId,
-                              suggestion,
-                              key,
-                              currency,
-                            ),
-                    ),
-                  );
-                },
-              ),
+              ...suggestions.map((suggestion) {
+                final key =
+                    '$groupId:$currency:${suggestion.fromMemberId}:'
+                    '${suggestion.toMemberId}:${suggestion.amount}';
+                return ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    '${suggestion.fromName} pays ${suggestion.toName}',
+                  ),
+                  subtitle: Text(
+                    '$currency ${suggestion.amount.toStringAsFixed(2)}',
+                  ),
+                  trailing: IconButton(
+                    tooltip: 'Record payment',
+                    icon: _recordingSettlementKeys.contains(key)
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.check_circle_outline, color: green),
+                    onPressed: _recordingSettlementKeys.contains(key)
+                        ? null
+                        : () => _recordSettlement(
+                            groupId,
+                            suggestion,
+                            key,
+                            currency,
+                          ),
+                  ),
+                );
+              }),
             if (suggestions.isNotEmpty)
               const Text(
                 'Record a transfer after it has actually been paid.',
@@ -751,7 +782,10 @@ class _SharedExpensesScreenState extends State<SharedExpensesScreen> {
                     value: 'bank_transfer',
                     child: Text('Bank transfer'),
                   ),
-                  DropdownMenuItem(value: 'easypaisa', child: Text('Easypaisa')),
+                  DropdownMenuItem(
+                    value: 'easypaisa',
+                    child: Text('Easypaisa'),
+                  ),
                   DropdownMenuItem(value: 'jazzcash', child: Text('JazzCash')),
                   DropdownMenuItem(value: 'other', child: Text('Other')),
                 ],

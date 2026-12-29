@@ -1,3 +1,4 @@
+import 'dart:typed_data' show BytesBuilder;
 import 'dart:convert';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -12,11 +13,30 @@ abstract interface class AssistantApi {
   void cancel();
 }
 
+/// Limit decoded bytes even if the server omits Content-Length.
+@visibleForTesting
+Future<Map<String, dynamic>> readAssistantResponse(
+  http.StreamedResponse response,
+) async {
+  if (response.statusCode != 200) {
+    throw StateError('Assistant unavailable (HTTP ${response.statusCode})');
+  }
+  const limit = 32000;
+  if ((response.contentLength ?? 0) > limit) throw const FormatException();
+  final bytes = BytesBuilder(copy: false);
+  await for (final part in response.stream) {
+    if (bytes.length + part.length > limit) throw const FormatException();
+    bytes.add(part);
+  }
+  return jsonDecode(utf8.decode(bytes.takeBytes())) as Map<String, dynamic>;
+}
+
 class FirebaseAssistant implements AssistantApi {
   FirebaseAssistant(this.owner);
   final String owner;
   http.Client? _active;
-  static final _voiceAvailabilityCache = <String, MapEntry<DateTime, bool>>{};
+  MapEntry<DateTime, bool>? _availability;
+  Future<bool>? _probe;
   @override
   void cancel() {
     _active?.close();
@@ -27,16 +47,18 @@ class FirebaseAssistant implements AssistantApi {
     String method,
     Object body, {
     String? language,
+    bool preflight = false,
   }) async {
-    cancel();
-    final client = _active = http.Client();
+    if (!preflight) cancel();
+    final client = http.Client();
+    if (!preflight) _active = client;
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null || user.uid != owner) {
         throw StateError('Account changed');
       }
       final token = await user.getIdToken().timeout(const Duration(seconds: 6));
-      if (token == null || client != _active) {
+      if (token == null || (!preflight && client != _active)) {
         throw StateError('Cancelled');
       }
       final project = Firebase.app().options.projectId;
@@ -58,18 +80,13 @@ class FirebaseAssistant implements AssistantApi {
         ..bodyBytes = body is Uint8List ? body : utf8.encode(jsonEncode(body));
       final response = await client
           .send(req)
-          .then(http.Response.fromStream)
-          .timeout(const Duration(seconds: 24));
-      if (response.statusCode != 200) {
-        throw StateError('Assistant unavailable (HTTP ${response.statusCode})');
-      }
-      if (client != _active ||
-          FirebaseAuth.instance.currentUser?.uid != owner ||
-          response.bodyBytes.length > 32000) {
+          .then(readAssistantResponse)
+          .timeout(Duration(seconds: preflight ? 5 : 24));
+      if ((!preflight && client != _active) ||
+          FirebaseAuth.instance.currentUser?.uid != owner) {
         throw StateError('Assistant unavailable');
       }
-      return jsonDecode(utf8.decode(response.bodyBytes))
-          as Map<String, dynamic>;
+      return response;
     } finally {
       client.close();
       if (_active == client) {
@@ -96,16 +113,22 @@ class FirebaseAssistant implements AssistantApi {
       _request('interpretEntry', {'text': text});
 
   @override
-  Future<bool> voiceAvailable() async {
+  Future<bool> voiceAvailable() =>
+      _probe ??= _checkVoice().whenComplete(() => _probe = null);
+
+  Future<bool> _checkVoice() async {
     final now = DateTime.now();
-    final cached = _voiceAvailabilityCache[owner];
+    final cached = _availability;
     if (cached != null &&
         now.difference(cached.key) < const Duration(seconds: 30)) {
       return cached.value;
     }
     final available =
-        (await _request('assistantStatus', {'check': true}))['voice'] == true;
-    _voiceAvailabilityCache[owner] = MapEntry(now, available);
+        (await _request('assistantStatus', {
+          'check': true,
+        }, preflight: true))['voice'] ==
+        true;
+    _availability = MapEntry(now, available);
     return available;
   }
 }

@@ -20,6 +20,9 @@ class DashboardController extends GetxController {
     return _database.watchActivities(limit: limit);
   }
 
+  Stream<List<Map<String, dynamic>>> watchActivityRows({int limit = 20}) =>
+      _database.watchActivityRows(limit: limit);
+
   Future<void> updateUserSettings({
     required String displayName,
     required String? phoneNumber,
